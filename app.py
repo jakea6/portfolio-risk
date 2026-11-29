@@ -106,7 +106,9 @@ def call_llm(fn, *args):
         provider=provider,
         model=(ss.get(f"llm_model_{provider}") or "").strip(),
         api_key=(ss.get("llm_api_key") or "").strip() or demo_api_key(provider),
-        base_url=(ss.get("llm_base_url") or "").strip() or profiler.PROVIDERS[provider]["base_url"],
+        # A custom base URL only applies to "Other", so a hosted demo key can't be sent to a visitor's endpoint.
+        base_url=((ss.get("llm_base_url") or "").strip() if provider.startswith("Other") else None)
+        or profiler.PROVIDERS[provider]["base_url"],
     )
     if not cfg.api_key:
         st.error("Add your API key in the sidebar first.")
