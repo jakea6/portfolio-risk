@@ -361,6 +361,16 @@ with tab_adviser:
 with tab_portfolio:
     st.subheader("Build a portfolio to test")
     st.caption("Search our list of 100 shares and funds (try 'AI' or 'Pharma'), or type any Yahoo Finance ticker.")
+
+    with st.container(border=True):
+        text_col, t212_col, hl_col = st.columns([2, 1, 1], vertical_alignment="center")
+        text_col.markdown("**Already investing?** Import your holdings from your account.")
+        brokers = {"Trading 212": t212_col, "Hargreaves Lansdown": hl_col}
+        clicked = [name for name, col in brokers.items()
+                   if col.button(f"Connect {name}", width="stretch", key=f"connect_{name}")]
+        if clicked:
+            st.info(f"Connecting to {clicked[0]} isn't available in this demo yet. "
+                    "Add your holdings with the search below instead.")
     with st.container(border=True):
         c1, c2, c3 = st.columns([4, 1.4, 1.2], vertical_alignment="bottom")
         choice = c1.selectbox("Search assets", labels, index=None, accept_new_options=True, key="asset_search",
