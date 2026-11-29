@@ -14,7 +14,7 @@ from src.metric_calculations import compute_metrics
 
 BENCHMARK = "SPY"
 
-st.set_page_config(page_title="Your money, first steps", page_icon="🌱", layout="wide")
+st.set_page_config(page_title="Your money, first steps", layout="wide")
 px.defaults.template = "plotly_white"
 px.defaults.color_discrete_sequence = ["#6C63FF", "#FF8A65", "#26C6DA", "#FFCA28", "#66BB6A", "#EC6FCF",
                                        "#42A5F5", "#AB8DFF"]
@@ -26,7 +26,8 @@ st.markdown("""
        box-shadow: 0 10px 30px rgba(108, 99, 255, 0.25);}
 .hero h1 {color: white; margin: 0; padding: 0; font-size: 2.5rem;}
 .hero p {color: white; margin: .4rem 0 0; font-size: 1.15rem; opacity: .95;}
-.stTabs [role="tablist"] {gap: .6rem; flex-wrap: wrap; border: none;}
+.stTabs [role="tablist"] {gap: .6rem; flex-wrap: wrap; border: none; padding: .3rem 0 .6rem;}
+.stTabs [role="tabpanel"] {padding-top: 1.2rem;}
 [data-testid="stTab"] {background: #F4F2FF; border-radius: 999px; padding: .55rem 1.2rem; height: auto;}
 [data-testid="stTab"] p {font-size: 1.02rem; font-weight: 700;}
 [data-testid="stTab"][data-selected="true"] {background: #6C63FF;}
@@ -194,7 +195,7 @@ labels = universe["ticker"] + " – " + universe["name"] + (" (" + themes + ")")
 label_to_ticker = dict(zip(labels, universe["ticker"]))
 
 for k, v in {"holdings": {}, "profile_msgs": [], "profile": None, "docs_text": "",
-             "first_steps": None, "portfolio_summary": None, "extra_assets": {}}.items():
+             "portfolio_summary": None, "extra_assets": {}}.items():
     st.session_state.setdefault(k, v)
 
 # Every asset the user can hold: the starter list plus any ticker they've added themselves.
@@ -202,20 +203,20 @@ assets = pd.concat([universe, pd.DataFrame(list(st.session_state.extra_assets.va
                                            columns=["ticker", "name", "asset_class"])], ignore_index=True)
 assets = assets.drop_duplicates("ticker")
 
-st.markdown("""<div class="hero"><h1>🌱 Your money, first steps</h1>
+st.markdown("""<div class="hero"><h1>Your money, first steps</h1>
 <p>Get to know your attitude to risk, see where your money could go first, and test a portfolio.
 No jargon, and nothing is a sales pitch.</p></div>""", unsafe_allow_html=True)
 
-tab_profiler, tab_steps, tab_portfolio, tab_adviser = st.tabs(
-    ["🙂 1. About you", "🧭 2. First steps", "📊 3. Test a portfolio", "🤝 4. Talk to an adviser"])
+tab_profiler, tab_portfolio, tab_adviser = st.tabs(
+    ["1. About you", "2. Test a portfolio", "3. Talk to an adviser"])
 
 # ---- Tab 1: About you (risk chat) ----
 with tab_profiler:
-    st.caption("A short chat (about 8 questions) about how you'd feel about ups and downs. "
+    st.caption("A short chat (about 12 questions) about how you'd feel about ups and downs, and your money basics. "
                "Only you see your answers unless you choose to share them with an adviser.")
     name_col, sample_col = st.columns([3, 1], vertical_alignment="bottom")
     name_col.text_input("Your first name (optional)", key="client_name", placeholder="e.g. Alex")
-    sample_col.button("✨ Try a sample person", on_click=load_sample_client, width="stretch",
+    sample_col.button("Try a sample person", on_click=load_sample_client, width="stretch",
                       help="Fills in example notes so you can see how the chat works.")
     if SAVE_PROFILES:  # local demos only: on a shared link everyone would see everyone's profiles
         saved = list(profiler.list_profiles())
@@ -313,49 +314,26 @@ with tab_profiler:
         if p["red_flags"]:
             right.markdown("**Worth thinking about**\n" + "\n".join(f"- {r}" for r in p["red_flags"]))
 
-# ---- Tab 2: First steps (rule-based, no LLM) ----
-with tab_steps:
-    st.subheader("Where should my money go first?")
-    st.caption(f"General steps for people starting out, using {TAX_YEAR} UK rules. "
-               "Not a personal recommendation. Nothing here is sent anywhere.")
-    with st.form("first_steps_form"):
-        c1, c2, c3 = st.columns(3)
-        salary = c1.number_input("Salary before tax (£ a year)", min_value=0, value=55_000, step=1_000)
-        age = c2.number_input("Age", min_value=16, max_value=100, value=23)
-        loan = c3.selectbox("Student loan", ["None", "Plan 1", "Plan 2", "Plan 5", "Postgraduate", "Not sure"],
-                            index=2)
-        c4, c5, c6 = st.columns(3)
-        match = c4.number_input("Employer pension match (%, 0 if none or not sure)", 0.0, 30.0, 5.0, 0.5)
-        mine = c5.number_input("What you pay into your pension (%)", 0.0, 100.0, 3.0, 0.5)
-        months = c6.number_input("Easy-access savings (months of spending)", 0.0, 60.0, 1.0, 0.5)
-        c7, c8, c9 = st.columns(3)
-        isa_used = c7.number_input("Paid into ISAs this tax year (£)", min_value=0, value=0, step=500)
-        debt = c8.radio("Any credit card or overdraft debt you pay interest on?", ["No", "Yes"], horizontal=True)
-        home = c9.radio("Saving for a first home?", ["No", "Yes"], horizontal=True)
-        submitted = st.form_submit_button("Show my first steps", type="primary")
-    if submitted:
-        st.session_state.first_steps = {
-            "salary": salary, "age": age, "student_loan": loan, "employer_match_pct": match,
-            "my_pension_pct": mine, "emergency_months": months, "isa_used": isa_used,
-            "high_interest_debt": debt == "Yes", "saving_for_home": home == "Yes",
-        }
-    if st.session_state.first_steps:
-        if st.session_state.first_steps["student_loan"] == "Not sure":
-            st.caption("Not sure of your loan plan? It's shown in your Student Loans Company online account.")
-        icons = {DONE: "✅", NEXT: "👉"}
-        for i, s in enumerate(build_checklist(st.session_state.first_steps), 1):
-            with st.container(border=True):
-                st.markdown(f"**{i}. {s['step']}** {icons.get(s['status'], '🔎')} *{s['status']}*")
-                st.write(s["detail"])
-                st.caption(f"Source: {s['source']}")
+        steps = build_checklist(p.get("finances") or {})
+        if steps:
+            st.subheader("Where should your money go first?")
+            st.caption(f"General steps for people starting out, based on what you told us and {TAX_YEAR} UK rules. "
+                       "Not a personal recommendation.")
+            badge = {DONE: ":green-badge[Done]", NEXT: ":orange-badge[Next step]"}
+            for i, step in enumerate(steps, 1):
+                with st.container(border=True):
+                    st.markdown(f"**{i}. {step['step']}** {badge.get(step['status'], ':blue-badge[Worth a look]')}")
+                    st.write(step["detail"])
+                    st.caption(f"Source: {step['source']}")
 
-# ---- Tab 4: Talk to an adviser (demo hand-off). Rendered before tab 3, whose st.stop() would hide it. ----
+# ---- Tab 3: Talk to an adviser (demo hand-off). Rendered before tab 2, whose st.stop() would hide it. ----
 with tab_adviser:
     st.subheader("Want to talk it through with someone?")
     st.write("You can book a session with a financial adviser. You choose exactly what they see "
              "before the session; nothing is shared unless you tick it below.")
     share_profile = st.checkbox("My 'About you' results", disabled=not st.session_state.profile)
-    share_steps = st.checkbox("My first-steps answers", disabled=not st.session_state.first_steps)
+    finances = (st.session_state.profile or {}).get("finances")
+    share_steps = st.checkbox("My money basics (age, salary, pension, savings, debts)", disabled=not finances)
     share_portfolio = st.checkbox("The portfolio I tested", disabled=not st.session_state.portfolio_summary)
     email = st.text_input("Email for the booking confirmation")
     st.caption("Demo: no booking is made and nothing is sent. In the real product we'd show here who the "
@@ -365,14 +343,14 @@ with tab_adviser:
         if share_profile:
             shared["about_you"] = profiler.profile_for_agent(st.session_state.profile)
         if share_steps:
-            shared["first_steps"] = st.session_state.first_steps
+            shared["money_basics"] = finances
         if share_portfolio:
             shared["portfolio"] = st.session_state.portfolio_summary
         st.success("Request recorded (demo). An adviser would contact you to arrange a time.")
         with st.expander("Exactly what the adviser would see"):
             st.json(shared or {"note": "Nothing shared, just your email."})
 
-# ---- Tab 2: Portfolio risk ----
+# ---- Tab 2: Test a portfolio ----
 with tab_portfolio:
     st.subheader("Build a portfolio to test")
     st.caption("Search our list of 100 shares and funds (try 'AI' or 'Pharma'), or type any Yahoo Finance ticker.")
@@ -383,7 +361,7 @@ with tab_portfolio:
                               help="Use the Yahoo Finance ticker, e.g. VUSA.L for a London-listed fund, "
                                    "AAPL for Apple.")
         qty = c2.number_input("Quantity (shares)", min_value=0.0, value=10.0, step=1.0)
-        if c3.button("➕ Add", type="primary", width="stretch", disabled=choice is None):
+        if c3.button("Add", type="primary", width="stretch", disabled=choice is None):
             t = label_to_ticker.get(choice)
             if t is None:  # typed ticker that isn't in the starter list
                 with st.spinner("Looking it up…"):
@@ -401,7 +379,7 @@ with tab_portfolio:
     with st.container(border=True):
         if profile:
             score = profile.get("risk_score")
-            st.markdown(f"🙂 **{st.session_state.get('client_name') or 'You'}: "
+            st.markdown(f"**{st.session_state.get('client_name') or 'You'}: "
                         f"{profile['risk_label']}{f' risk ({score}/7)' if score else ''}**")
             # Parts of a profile can be missing if some chat questions weren't answered.
             fall, years = profile.get("max_drawdown_pct"), profile.get("horizon_years")
@@ -409,14 +387,14 @@ with tab_portfolio:
                        f"Horizon: {f'{years} years' if years else '—'} · Need for cash: {profile['liquidity_need']}")
             risk_tolerance, horizon = profile["risk_label"], years or 10
         else:
-            st.markdown("🙂 **About you**: do the chat in tab 1, or set these roughly yourself.")
+            st.markdown("**About you**: do the chat in tab 1, or set these roughly yourself.")
             r1, r2 = st.columns(2)
             risk_tolerance = r1.select_slider("Risk tolerance", ["Low", "Medium", "High"], value="Medium")
             horizon = r2.slider("Investment horizon (years)", 1, 30, 10)
 
     st.subheader("Your holdings")
     if not st.session_state.holdings:
-        st.info("👆 Add your first holding above to get started.")
+        st.info("Add your first holding above to get started.")
         st.stop()
 
     holdings_df = pd.DataFrame(
