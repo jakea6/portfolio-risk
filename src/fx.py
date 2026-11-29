@@ -63,6 +63,7 @@ def currency_risk(local_prices: pd.DataFrame, gbp_prices: pd.DataFrame, weights:
             }
     local_ret = portfolio_returns(local_prices.ffill(), weights)
     gbp_ret = portfolio_returns(gbp_prices.ffill(), weights)
+    local_ret, gbp_ret = local_ret.align(gbp_ret, join="inner")  # same dates, so only FX differs
     foreign_share = float(by_cur.drop("GBP", errors="ignore").sum())
     return {
         "exposure": by_cur.round(4).to_dict(),
