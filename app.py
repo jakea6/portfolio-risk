@@ -82,6 +82,22 @@ def load_fx(currencies, period="5y"):
     return out
 
 
+# Secret names for a host-provided key (Streamlit Cloud "Secrets" or .streamlit/secrets.toml), so judges
+# can use the app without pasting their own. Never commit real keys to the repo.
+DEMO_KEY_SECRETS = {"Anthropic (Claude)": "ANTHROPIC_API_KEY", "OpenAI": "OPENAI_API_KEY",
+                    "Google Gemini": "GEMINI_API_KEY", "OpenRouter": "OPENROUTER_API_KEY"}
+
+
+def demo_api_key(provider):
+    name = DEMO_KEY_SECRETS.get(provider)
+    if not name:
+        return ""
+    try:
+        return str(st.secrets.get(name, "")).strip()
+    except Exception:  # no secrets file configured
+        return ""
+
+
 def call_llm(fn, *args):
     """Run a profiler call with the sidebar's LLM settings, showing errors instead of crashing the demo."""
     ss = st.session_state
@@ -89,7 +105,7 @@ def call_llm(fn, *args):
     cfg = profiler.LLMConfig(
         provider=provider,
         model=(ss.get(f"llm_model_{provider}") or "").strip(),
-        api_key=(ss.get("llm_api_key") or "").strip(),
+        api_key=(ss.get("llm_api_key") or "").strip() or demo_api_key(provider),
         base_url=(ss.get("llm_base_url") or "").strip() or profiler.PROVIDERS[provider]["base_url"],
     )
     if not cfg.api_key:
@@ -150,7 +166,9 @@ with st.sidebar:
     st.header("AI model")
     provider = st.selectbox("Provider", list(profiler.PROVIDERS), key="llm_provider")
     st.text_input("Model", value=profiler.PROVIDERS[provider]["default_model"], key=f"llm_model_{provider}")
-    st.text_input("API key", type="password", key="llm_api_key")
+    has_demo_key = bool(demo_api_key(provider))
+    st.text_input("API key", type="password", key="llm_api_key",
+                  placeholder="Optional: using the demo key" if has_demo_key else None)
     if provider.startswith("Other"):
         st.text_input("Base URL", placeholder="e.g. http://localhost:11434/v1", key="llm_base_url")
 
