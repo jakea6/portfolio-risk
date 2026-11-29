@@ -14,7 +14,28 @@ from src.metric_calculations import compute_metrics
 
 BENCHMARK = "SPY"
 
-st.set_page_config(page_title="Portfolio Risk Analyser", layout="wide")
+st.set_page_config(page_title="Your money, first steps", page_icon="🌱", layout="wide")
+px.defaults.template = "plotly_white"
+px.defaults.color_discrete_sequence = ["#6C63FF", "#FF8A65", "#26C6DA", "#FFCA28", "#66BB6A", "#EC6FCF",
+                                       "#42A5F5", "#AB8DFF"]
+
+st.markdown("""
+<style>
+.hero {background: linear-gradient(120deg, #6C63FF 0%, #4FACFE 55%, #43E0A0 100%); color: white;
+       padding: 1.8rem 2.2rem; border-radius: 28px; margin-bottom: 1.2rem;
+       box-shadow: 0 10px 30px rgba(108, 99, 255, 0.25);}
+.hero h1 {color: white; margin: 0; padding: 0; font-size: 2.5rem;}
+.hero p {color: white; margin: .4rem 0 0; font-size: 1.15rem; opacity: .95;}
+.stTabs [role="tablist"] {gap: .6rem; flex-wrap: wrap; border: none;}
+[data-testid="stTab"] {background: #F4F2FF; border-radius: 999px; padding: .55rem 1.2rem; height: auto;}
+[data-testid="stTab"] p {font-size: 1.02rem; font-weight: 700;}
+[data-testid="stTab"][data-selected="true"] {background: #6C63FF;}
+[data-testid="stTab"][data-selected="true"] p {color: white;}
+.stTabs .react-aria-SelectionIndicator {display: none;}
+[data-testid="stMetric"] {background: #F8F7FF; border: 1px solid #E4E0FF; border-radius: 18px;
+                          padding: .8rem 1rem;}
+</style>
+""", unsafe_allow_html=True)
 
 SAMPLE_DIR = Path("data/sample_client")
 OPENING = "Hello, I'm ready to start."
@@ -162,59 +183,27 @@ assets = pd.concat([universe, pd.DataFrame(list(st.session_state.extra_assets.va
                                            columns=["ticker", "name", "asset_class"])], ignore_index=True)
 assets = assets.drop_duplicates("ticker")
 
-st.title("Your money, first steps")
-
-# ---- Sidebar ----
-with st.sidebar:
-    st.header("1. Build your portfolio")
-    choice = st.selectbox("Search assets", labels, index=None, accept_new_options=True,
-                          placeholder="Pick one, or type any ticker…",
-                          help="Use the Yahoo Finance ticker, e.g. VUSA.L for a London-listed fund, AAPL for Apple.")
-    qty = st.number_input("Quantity (shares)", min_value=0.0, value=10.0, step=1.0)
-    if st.button("Add to portfolio", width="stretch", disabled=choice is None):
-        t = label_to_ticker.get(choice)
-        if t is None:  # typed ticker that isn't in the starter list
-            with st.spinner("Looking it up…"):
-                found = lookup_asset(choice.strip().upper())
-            if found:
-                t = found["ticker"]
-                st.session_state.extra_assets[t] = {k: found[k] for k in ("ticker", "name", "asset_class")}
-            else:
-                st.error(f"Couldn't find prices for '{choice}'. Check the ticker on Yahoo Finance.")
-        if t:
-            st.session_state.holdings[t] = st.session_state.holdings.get(t, 0) + qty
-            st.rerun()
-
-    st.header("2. About you")
-    profile = st.session_state.profile
-    if profile:
-        st.success(f"{st.session_state.get('client_name') or 'You'}: "
-                   f"**{profile['risk_label']}** ({profile['risk_score']}/7)")
-        st.caption(f"Largest fall you're comfortable with: {profile['max_drawdown_pct']:.0f}% · "
-                   f"Horizon: {profile['horizon_years']}y · Need for cash: {profile['liquidity_need']}")
-        risk_tolerance, horizon = profile["risk_label"], profile["horizon_years"]
-    else:
-        st.caption("Do the 'About you' chat, or set these yourself:")
-        risk_tolerance = st.select_slider("Risk tolerance", ["Low", "Medium", "High"], value="Medium")
-        horizon = st.slider("Investment horizon (years)", 1, 30, 10)
-
-    # Demo-only controls: other people's saved profiles must never appear in a real user's view.
-    with st.expander("Demo tools"):
-        if SAVE_PROFILES:
-            saved = list(profiler.list_profiles())
-            st.selectbox("Saved profiles", saved, index=None, key="saved_client",
-                         placeholder="No saved profiles yet" if not saved else "Choose one…")
-            st.button("Load profile", on_click=load_saved_client, disabled=not saved, width="stretch")
-        st.button("Load sample user", on_click=load_sample_client, width="stretch")
+st.markdown("""<div class="hero"><h1>🌱 Your money, first steps</h1>
+<p>Get to know your attitude to risk, see where your money could go first, and test a portfolio.
+No jargon, and nothing is a sales pitch.</p></div>""", unsafe_allow_html=True)
 
 tab_profiler, tab_steps, tab_portfolio, tab_adviser = st.tabs(
-    ["1. About you", "2. First steps", "3. Test a portfolio", "4. Talk to an adviser"])
+    ["🙂 1. About you", "🧭 2. First steps", "📊 3. Test a portfolio", "🤝 4. Talk to an adviser"])
 
 # ---- Tab 1: About you (risk chat) ----
 with tab_profiler:
     st.caption("A short chat (about 7 questions) about how you'd feel about ups and downs. "
                "Only you see your answers unless you choose to share them with an adviser.")
-    st.text_input("Your first name (optional)", key="client_name", placeholder="e.g. Alex")
+    name_col, sample_col = st.columns([3, 1], vertical_alignment="bottom")
+    name_col.text_input("Your first name (optional)", key="client_name", placeholder="e.g. Alex")
+    sample_col.button("✨ Try a sample person", on_click=load_sample_client, width="stretch",
+                      help="Fills in example notes so you can see how the chat works.")
+    if SAVE_PROFILES:  # local demos only: on a shared link everyone would see everyone's profiles
+        saved = list(profiler.list_profiles())
+        c1, c2 = st.columns([3, 1], vertical_alignment="bottom")
+        c1.selectbox("Saved profiles", saved, index=None, key="saved_client",
+                     placeholder="No saved profiles yet" if not saved else "Choose one…")
+        c2.button("Load profile", on_click=load_saved_client, disabled=not saved, width="stretch")
 
     with st.expander("Anything you'd like to share? (optional)", expanded=False):
         uploads = st.file_uploader("e.g. a statement or your investment history",
@@ -342,9 +331,46 @@ with tab_adviser:
 
 # ---- Tab 2: Portfolio risk ----
 with tab_portfolio:
+    st.subheader("Build a portfolio to test")
+    st.caption("Search our list of 100 shares and funds (try 'AI' or 'Pharma'), or type any Yahoo Finance ticker.")
+    with st.container(border=True):
+        c1, c2, c3 = st.columns([4, 1.4, 1.2], vertical_alignment="bottom")
+        choice = c1.selectbox("Search assets", labels, index=None, accept_new_options=True, key="asset_search",
+                              placeholder="Pick one, or type any ticker…",
+                              help="Use the Yahoo Finance ticker, e.g. VUSA.L for a London-listed fund, "
+                                   "AAPL for Apple.")
+        qty = c2.number_input("Quantity (shares)", min_value=0.0, value=10.0, step=1.0)
+        if c3.button("➕ Add", type="primary", width="stretch", disabled=choice is None):
+            t = label_to_ticker.get(choice)
+            if t is None:  # typed ticker that isn't in the starter list
+                with st.spinner("Looking it up…"):
+                    found = lookup_asset(choice.strip().upper())
+                if found:
+                    t = found["ticker"]
+                    st.session_state.extra_assets[t] = {k: found[k] for k in ("ticker", "name", "asset_class")}
+                else:
+                    st.error(f"Couldn't find prices for '{choice}'. Check the ticker on Yahoo Finance.")
+            if t:
+                st.session_state.holdings[t] = st.session_state.holdings.get(t, 0) + qty
+                st.rerun()
+
+    profile = st.session_state.profile
+    with st.container(border=True):
+        if profile:
+            st.markdown(f"🙂 **{st.session_state.get('client_name') or 'You'}: "
+                        f"{profile['risk_label']} risk ({profile['risk_score']}/7)**")
+            st.caption(f"Largest fall you're comfortable with: {profile['max_drawdown_pct']:.0f}% · "
+                       f"Horizon: {profile['horizon_years']} years · Need for cash: {profile['liquidity_need']}")
+            risk_tolerance, horizon = profile["risk_label"], profile["horizon_years"]
+        else:
+            st.markdown("🙂 **About you**: do the chat in tab 1, or set these roughly yourself.")
+            r1, r2 = st.columns(2)
+            risk_tolerance = r1.select_slider("Risk tolerance", ["Low", "Medium", "High"], value="Medium")
+            horizon = r2.slider("Investment horizon (years)", 1, 30, 10)
+
     st.subheader("Your holdings")
     if not st.session_state.holdings:
-        st.info("Add assets from the sidebar to get started.")
+        st.info("👆 Add your first holding above to get started.")
         st.stop()
 
     holdings_df = pd.DataFrame(
@@ -474,14 +500,16 @@ with tab_portfolio:
         width="stretch",
     )
     exposure = pd.Series(metrics["exposure_by_class"], name="weight").rename_axis("asset_class").reset_index()
-    right.plotly_chart(px.pie(exposure, names="asset_class", values="weight", title="Exposure by asset class"),
+    right.plotly_chart(px.pie(exposure, names="asset_class", color="asset_class", values="weight", hole=0.45,
+                                     title="Exposure by asset class"),
                        width="stretch")
 
     if metrics.get("exposure_by_sector") or metrics.get("exposure_by_theme"):
         left, right = st.columns(2)
         if metrics.get("exposure_by_sector"):
             sectors = pd.Series(metrics["exposure_by_sector"], name="weight").rename_axis("sector").reset_index()
-            left.plotly_chart(px.pie(sectors, names="sector", values="weight", title="Exposure by sector"),
+            left.plotly_chart(px.pie(sectors, names="sector", color="sector", values="weight", hole=0.45,
+                                     title="Exposure by sector"),
                               width="stretch")
         if metrics.get("exposure_by_theme"):
             themes_df = pd.Series(metrics["exposure_by_theme"], name="weight").rename_axis("theme").reset_index()

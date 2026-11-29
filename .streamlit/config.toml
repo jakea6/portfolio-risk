@@ -1,0 +1,13 @@
+[theme]
+base = "light"
+primaryColor = "#6C63FF"
+backgroundColor = "#FFFFFF"
+secondaryBackgroundColor = "#F4F2FF"
+textColor = "#232946"
+font = "Nunito:https://fonts.googleapis.com/css2?family=Nunito:wght@400;600;700;800&display=swap, sans-serif"
+headingFontWeights = [800, 700]
+baseRadius = "large"
+buttonRadius = "full"
+borderColor = "#E4E0FF"
+showWidgetBorder = true
+chartCategoricalColors = ["#6C63FF", "#FF8A65", "#26C6DA", "#FFCA28", "#66BB6A", "#EC6FCF", "#42A5F5", "#AB8DFF"]
