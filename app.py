@@ -1,9 +1,19 @@
+import os
+from pathlib import Path
+
+import anthropic
+import openai
 import pandas as pd
 import plotly.express as px
 import streamlit as st
 import yfinance as yf
 
+import profiler
+
 st.set_page_config(page_title="Portfolio Risk Analyser", layout="wide")
+
+SAMPLE_DIR = Path("data/sample_client")
+OPENING = "Hello, I'm ready to start."
 
 
 @st.cache_data
@@ -19,17 +29,62 @@ def load_prices(tickers, period="5y"):
     return data.dropna(how="all")
 
 
+def call_llm(fn, *args):
+    """Run a profiler call with the sidebar's LLM settings, showing errors instead of crashing the demo."""
+    ss = st.session_state
+    provider = ss.get("llm_provider", next(iter(profiler.PROVIDERS)))
+    cfg = profiler.LLMConfig(
+        provider=provider,
+        model=(ss.get(f"llm_model_{provider}") or "").strip(),
+        api_key=(ss.get("llm_api_key") or "").strip(),
+        base_url=(ss.get("llm_base_url") or "").strip() or profiler.PROVIDERS[provider]["base_url"],
+    )
+    if not cfg.api_key:
+        st.error("Add your API key in the sidebar first.")
+        return None
+    if not cfg.model:
+        st.error("Enter a model name in the sidebar.")
+        return None
+    try:
+        return fn(cfg, *args)
+    except (anthropic.AuthenticationError, openai.AuthenticationError):
+        st.error(f"{provider} rejected that API key. Check it in the sidebar.")
+    except (anthropic.RateLimitError, openai.RateLimitError):
+        st.error("Rate limited (or out of credit). Wait a few seconds and try again.")
+    except (anthropic.NotFoundError, openai.NotFoundError):
+        st.error(f"Model '{cfg.model}' wasn't found on {provider}. Check the model name.")
+    except (anthropic.APIStatusError, openai.APIStatusError) as e:
+        st.error(f"API error ({e.status_code}): {e.message}")
+    except (anthropic.APIConnectionError, openai.APIConnectionError):
+        st.error("Couldn't reach the API. Check your internet connection and base URL.")
+    except ValueError:
+        st.error("The model didn't return a usable profile. Try again or use a stronger model.")
+    return None
+
+
+def load_sample_client():
+    parts = [f"=== {p.name} ===\n{p.read_text(encoding='utf-8')}" for p in sorted(SAMPLE_DIR.glob("*"))]
+    st.session_state.notes = "\n\n".join(parts)
+
+
 universe = load_universe()
 labels = universe["ticker"] + " – " + universe["name"]
 label_to_ticker = dict(zip(labels, universe["ticker"]))
 
-if "holdings" not in st.session_state:
-    st.session_state.holdings = {}
+for k, v in {"holdings": {}, "profile_msgs": [], "profile": None, "docs_text": ""}.items():
+    st.session_state.setdefault(k, v)
 
-st.title("Test Tim")
+st.title("Test 2")
 
-# ---- Sidebar: build the portfolio ----
+# ---- Sidebar ----
 with st.sidebar:
+    st.header("AI model")
+    provider = st.selectbox("Provider", list(profiler.PROVIDERS), key="llm_provider")
+    st.text_input("Model", value=profiler.PROVIDERS[provider]["default_model"], key=f"llm_model_{provider}")
+    st.text_input("API key", type="password", key="llm_api_key")
+    if provider.startswith("Other"):
+        st.text_input("Base URL", placeholder="e.g. http://localhost:11434/v1", key="llm_base_url")
+
     st.header("1. Build your portfolio")
     choice = st.selectbox("Search assets", labels, index=None, placeholder="Type a ticker or name…")
     qty = st.number_input("Quantity (shares)", min_value=0.0, value=10.0, step=1.0)
@@ -38,69 +93,147 @@ with st.sidebar:
         st.session_state.holdings[t] = st.session_state.holdings.get(t, 0) + qty
 
     st.header("2. About you")
-    risk_tolerance = st.select_slider("Risk tolerance", ["Low", "Medium", "High"], value="Medium")
-    horizon = st.slider("Investment horizon (years)", 1, 30, 10)
+    profile = st.session_state.profile
+    if profile:
+        st.success(f"Profiled: **{profile['risk_label']}** ({profile['risk_score']}/7)")
+        st.caption(f"Max drawdown tolerance: {profile['max_drawdown_pct']:.0f}% · "
+                   f"Horizon: {profile['horizon_years']}y · Liquidity need: {profile['liquidity_need']}")
+        risk_tolerance, horizon = profile["risk_label"], profile["horizon_years"]
+    else:
+        st.caption("Run the client profiler, or set manually:")
+        risk_tolerance = st.select_slider("Risk tolerance", ["Low", "Medium", "High"], value="Medium")
+        horizon = st.slider("Investment horizon (years)", 1, 30, 10)
 
-# ---- Main: holdings table ----
-st.subheader("Your holdings")
-if not st.session_state.holdings:
-    st.info("Add assets from the sidebar to get started.")
-    st.stop()
+tab_profiler, tab_portfolio = st.tabs(["1. Client profiler", "2. Portfolio risk"])
 
-holdings_df = pd.DataFrame(
-    {"ticker": list(st.session_state.holdings), "quantity": list(st.session_state.holdings.values())}
-).merge(universe, on="ticker")
+# ---- Tab 1: Client profiler ----
+with tab_profiler:
+    with st.expander("Client documents", expanded=not st.session_state.profile_msgs):
+        uploads = st.file_uploader("Meeting minutes, notes, investment history",
+                                   type=["txt", "md", "csv", "pdf"], accept_multiple_files=True)
+        st.button("Load sample client", on_click=load_sample_client)
+        st.text_area("Or paste notes", key="notes", height=150)
 
-edited = st.data_editor(
-    holdings_df[["ticker", "name", "asset_class", "quantity"]],
-    disabled=["ticker", "name", "asset_class"],
-    width="stretch",
-)
+    if st.button("Start profiling", type="primary"):
+        docs = [f"=== {u.name} ===\n{profiler.extract_text(u.name, u.getvalue())}" for u in uploads or []]
+        if st.session_state.get("notes"):
+            docs.append(st.session_state.notes)
+        st.session_state.docs_text = "\n\n".join(docs)
+        st.session_state.profile = None
+        msgs = [{"role": "user", "content": OPENING}]
+        with st.spinner("Reading the client's documents…"):
+            reply = call_llm(profiler.chat, msgs, st.session_state.docs_text)
+        if reply:
+            st.session_state.profile_msgs = msgs + [{"role": "assistant", "content": reply}]
+            st.rerun()
 
-b1, b2 = st.columns([1, 6])
-if b1.button("Analyse portfolio", type="primary"):
-    st.session_state.analysed = True
-if b2.button("Clear portfolio"):
-    st.session_state.holdings = {}
-    st.session_state.analysed = False
-    st.rerun()
-if not st.session_state.get("analysed") or not (edited["quantity"] > 0).any():
-    st.stop()
+    msgs = st.session_state.profile_msgs
+    for m in msgs[1:]:
+        with st.chat_message(m["role"]):
+            st.markdown(m["content"].replace(profiler.READY_MARKER, "").strip())
 
-# ---- Analysis ----
-tickers = tuple(sorted(edited.loc[edited["quantity"] > 0, "ticker"]))
-with st.spinner("Fetching prices…"):
-    prices = load_prices(tickers)
+    finished = bool(msgs) and profiler.READY_MARKER in msgs[-1]["content"]
+    if msgs and not finished:
+        answer = st.chat_input("Your answer…")
+        if answer:
+            new_msgs = msgs + [{"role": "user", "content": answer}]
+            with st.spinner("Thinking…"):
+                reply = call_llm(profiler.chat, new_msgs, st.session_state.docs_text)
+            if reply:
+                st.session_state.profile_msgs = new_msgs + [{"role": "assistant", "content": reply}]
+                st.rerun()
 
-latest = prices.iloc[-1]
-edited = edited[edited["quantity"] > 0].copy()
-edited["price"] = edited["ticker"].map(latest)
-edited["value"] = edited["quantity"] * edited["price"]
-edited["weight"] = edited["value"] / edited["value"].sum()
-weights = edited.set_index("ticker")["weight"]
+    if finished and st.session_state.profile is None:
+        with st.spinner("Building the risk profile…"):
+            result = call_llm(profiler.extract_profile, msgs, st.session_state.docs_text)
+        if result:
+            st.session_state.profile = result
+            st.rerun()
 
-returns = prices[weights.index].pct_change().dropna()
-port_ret = returns @ weights
-ann_vol = port_ret.std() * 252**0.5
-ann_ret = port_ret.mean() * 252
-var_95 = -port_ret.quantile(0.05)
-cum = (1 + port_ret).cumprod()
-max_dd = (cum / cum.cummax() - 1).min()
+    p = st.session_state.profile
+    if p:
+        st.subheader("Risk profile")
+        m1, m2, m3, m4 = st.columns(4)
+        m1.metric("Risk score", f"{p['risk_score']}/7", p["risk_label"], delta_color="off")
+        m2.metric("Max drawdown tolerance", f"{p['max_drawdown_pct']:.0f}%")
+        m3.metric("Horizon", f"{p['horizon_years']} years")
+        m4.metric("Liquidity need", p["liquidity_need"].title())
+        st.info(p["capacity_vs_willingness"])
+        left, right = st.columns(2)
+        left.markdown("**Evidence**\n" + "\n".join(f"- {r}" for r in p["rationale"]))
+        if p["red_flags"]:
+            right.markdown("**Red flags**\n" + "\n".join(f"- {r}" for r in p["red_flags"]))
 
-c1, c2, c3, c4, c5 = st.columns(5)
-c1.metric("Portfolio value", f"${edited['value'].sum():,.0f}")
-c2.metric("Annual return", f"{ann_ret:.1%}")
-c3.metric("Annual volatility", f"{ann_vol:.1%}")
-c4.metric("1-day VaR (95%)", f"{var_95:.2%}")
-c5.metric("Max drawdown", f"{max_dd:.1%}")
+# ---- Tab 2: Portfolio risk ----
+with tab_portfolio:
+    st.subheader("Your holdings")
+    if not st.session_state.holdings:
+        st.info("Add assets from the sidebar to get started.")
+        st.stop()
 
-left, right = st.columns(2)
-left.plotly_chart(px.pie(edited, names="ticker", values="value", title="Allocation by asset"), width="stretch")
-right.plotly_chart(
-    px.pie(edited, names="asset_class", values="value", title="Allocation by asset class"), width="stretch"
-)
-st.plotly_chart(px.line(cum, title="Growth of $1 (historical)", labels={"value": "Value", "index": "Date"}),
-                width="stretch")
+    holdings_df = pd.DataFrame(
+        {"ticker": list(st.session_state.holdings), "quantity": list(st.session_state.holdings.values())}
+    ).merge(universe, on="ticker")
 
-st.subheader("AI feedback")
-st.info(f"Agent summary goes here (risk tolerance: {risk_tolerance}, horizon: {horizon}y).")
+    edited = st.data_editor(
+        holdings_df[["ticker", "name", "asset_class", "quantity"]],
+        disabled=["ticker", "name", "asset_class"],
+        width="stretch",
+    )
+
+    b1, b2 = st.columns([1, 6])
+    if b1.button("Analyse portfolio", type="primary"):
+        st.session_state.analysed = True
+    if b2.button("Clear portfolio"):
+        st.session_state.holdings = {}
+        st.session_state.analysed = False
+        st.rerun()
+    if not st.session_state.get("analysed") or not (edited["quantity"] > 0).any():
+        st.stop()
+
+    tickers = tuple(sorted(edited.loc[edited["quantity"] > 0, "ticker"]))
+    with st.spinner("Fetching prices…"):
+        prices = load_prices(tickers)
+
+    latest = prices.iloc[-1]
+    edited = edited[edited["quantity"] > 0].copy()
+    edited["price"] = edited["ticker"].map(latest)
+    edited["value"] = edited["quantity"] * edited["price"]
+    edited["weight"] = edited["value"] / edited["value"].sum()
+    weights = edited.set_index("ticker")["weight"]
+
+    returns = prices[weights.index].pct_change().dropna()
+    port_ret = returns @ weights
+    ann_vol = port_ret.std() * 252**0.5
+    ann_ret = port_ret.mean() * 252
+    var_95 = -port_ret.quantile(0.05)
+    cum = (1 + port_ret).cumprod()
+    max_dd = (cum / cum.cummax() - 1).min()
+
+    c1, c2, c3, c4, c5 = st.columns(5)
+    c1.metric("Portfolio value", f"${edited['value'].sum():,.0f}")
+    c2.metric("Annual return", f"{ann_ret:.1%}")
+    c3.metric("Annual volatility", f"{ann_vol:.1%}")
+    c4.metric("1-day VaR (95%)", f"{var_95:.2%}")
+    c5.metric("Max drawdown", f"{max_dd:.1%}")
+
+    profile = st.session_state.profile
+    if profile:
+        tolerance = profile["max_drawdown_pct"] / 100
+        if abs(max_dd) > tolerance:
+            st.error(f"Historical max drawdown {abs(max_dd):.0%} exceeds the client's tolerance of "
+                     f"{tolerance:.0%} ({profile['risk_label']}).")
+        else:
+            st.success(f"Historical max drawdown {abs(max_dd):.0%} is within the client's tolerance of "
+                       f"{tolerance:.0%} ({profile['risk_label']}).")
+
+    left, right = st.columns(2)
+    left.plotly_chart(px.pie(edited, names="ticker", values="value", title="Allocation by asset"), width="stretch")
+    right.plotly_chart(
+        px.pie(edited, names="asset_class", values="value", title="Allocation by asset class"), width="stretch"
+    )
+    st.plotly_chart(px.line(cum, title="Growth of $1 (historical)", labels={"value": "Value", "index": "Date"}),
+                    width="stretch")
+
+    st.subheader("AI feedback")
+    st.info(f"Agent summary goes here (risk tolerance: {risk_tolerance}, horizon: {horizon}y).")

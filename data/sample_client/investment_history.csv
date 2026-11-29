@@ -1,0 +1,12 @@
+date,action,ticker,amount_gbp,note
+2018-04-10,BUY,SPY,40000,Initial investment from bonus
+2019-06-02,BUY,QQQ,25000,
+2020-03-19,SELL,SPY,-31000,Sold near market low; portfolio down ~28%
+2020-03-19,SELL,QQQ,-21000,Sold near market low
+2021-11-15,BUY,QQQ,45000,Re-entered after strong recovery
+2022-06-13,SELL,QQQ,-12000,Partial sale during tech drawdown
+2023-02-01,BUY,NVDA,20000,
+2023-09-20,BUY,NVDA,15000,Added after strong gains
+2024-05-10,BUY,NVDA,10000,
+2025-01-08,BUY,TLT,8000,Adviser suggested some bonds
+2026-03-01,BUY,AAPL,10000,
