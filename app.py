@@ -16,25 +16,29 @@ BENCHMARK = "SPY"
 
 st.set_page_config(page_title="Your money, first steps", layout="wide")
 px.defaults.template = "plotly_white"
-px.defaults.color_discrete_sequence = ["#6C63FF", "#FF8A65", "#26C6DA", "#FFCA28", "#66BB6A", "#EC6FCF",
-                                       "#42A5F5", "#AB8DFF"]
+px.defaults.color_discrete_sequence = ["#1B6B5A", "#E06D53", "#2A9D8F", "#D99B26", "#3D9970", "#8A5A8E",
+                                       "#3A86C8", "#737A84"]
 
 st.markdown("""
 <style>
-.hero {background: linear-gradient(120deg, #6C63FF 0%, #4FACFE 55%, #43E0A0 100%); color: white;
-       padding: 1.8rem 2.2rem; border-radius: 28px; margin-bottom: 1.2rem;
-       box-shadow: 0 10px 30px rgba(108, 99, 255, 0.25);}
-.hero h1 {color: white; margin: 0; padding: 0; font-size: 2.5rem;}
-.hero p {color: white; margin: .4rem 0 0; font-size: 1.15rem; opacity: .95;}
-.stTabs [role="tablist"] {gap: .6rem; flex-wrap: wrap; border: none; padding: .3rem 0 .6rem;}
-.stTabs [role="tabpanel"] {padding-top: 1.2rem;}
-[data-testid="stTab"] {background: #F4F2FF; border-radius: 999px; padding: .55rem 1.2rem; height: auto;}
-[data-testid="stTab"] p {font-size: 1.02rem; font-weight: 700;}
-[data-testid="stTab"][data-selected="true"] {background: #6C63FF;}
+.hero {background: #1B6B5A; color: white; padding: 2.5rem; border-radius: 24px; margin-bottom: 1.5rem;}
+.hero h1 {color: white; margin: 0; padding: 0; font-size: 2.5rem; font-weight: 800; letter-spacing: -0.5px;}
+.hero p {color: white; margin: .5rem 0 0; font-size: 1.05rem; opacity: .92; max-width: 60rem;}
+.stTabs [role="tablist"] {gap: .5rem; flex-wrap: nowrap; overflow-x: auto; border: none; padding: .3rem 0 .6rem;}
+.stTabs [role="tabpanel"] {padding-top: 2rem;}
+[data-testid="stTab"] {background: #EDE9E1; border-radius: 999px; padding: .55rem 1.3rem; height: auto;
+                       transition: background-color 150ms ease-out, color 150ms ease-out;}
+[data-testid="stTab"] p {font-size: 1rem; font-weight: 700; color: #525A65;}
+[data-testid="stTab"][data-selected="true"] {background: #1B6B5A;}
 [data-testid="stTab"][data-selected="true"] p {color: white;}
 .stTabs .react-aria-SelectionIndicator {display: none;}
-[data-testid="stMetric"] {background: #F8F7FF; border: 1px solid #E4E0FF; border-radius: 18px;
-                          padding: .8rem 1rem;}
+[data-testid="stMetric"] {background: #FFFFFF; border: 1px solid #E4DFD5; border-radius: 20px; padding: 1rem 1.2rem;}
+[data-testid="stMetricLabel"] p {color: #525A65;}
+[data-testid="stVerticalBlockBorderWrapper"], [data-testid="stExpander"] details {background: #FFFFFF;}
+[data-testid="stChatMessage"] {background: #F2EFE9; border-radius: 20px;}
+h1, h2, h3 {font-weight: 800 !important; letter-spacing: -0.25px;}
+code {font-family: "Source Code Pro", monospace;}
+@media (max-width: 640px) {.hero {padding: 1.5rem;} .hero h1 {font-size: 1.75rem;}}
 </style>
 """, unsafe_allow_html=True)
 
@@ -303,11 +307,14 @@ with tab_profiler:
                   f"{p['max_drawdown_pct']:.0f}%" if p.get("max_drawdown_pct") is not None else "—")
         m3.metric("Horizon", f"{p['horizon_years']} years" if p.get("horizon_years") else "—")
         m4.metric("Need for cash", p["liquidity_need"].title())
-        m5, m6, m7, _ = st.columns(4)
+        m5, m6, m7, m8 = st.columns(4)
         max_loss, max_pos = p.get("max_loss_amount"), p.get("max_single_position_pct")
         m5.metric("Largest loss you could take", f"£{max_loss:,.0f}" if max_loss else "—")
         m6.metric("Most in one holding", f"{max_pos:.0f}%" if max_pos else "—")
         m7.metric("Feels losses strongly", "Yes" if p.get("loss_averse") else "No")
+        past = (p.get("answers") or {}).get("past_behaviour")
+        m8.metric("Experience level", {"no_history": "First-timer", "not_asked": "—", "not_sure": "—",
+                                       None: "—"}.get(past, "Has invested before"))
         st.info(p["capacity_vs_willingness"])
         left, right = st.columns(2)
         left.markdown("**What this is based on**\n" + "\n".join(f"- {r}" for r in p["rationale"]))
