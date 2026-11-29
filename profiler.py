@@ -3,7 +3,10 @@ and answers into a structured risk profile for the portfolio risk calculator."""
 
 import io
 import json
+import re
 from dataclasses import dataclass
+from datetime import datetime
+from pathlib import Path
 
 import anthropic
 import openai
@@ -29,6 +32,11 @@ about them, and point out any gap between what they SAY about risk and what they
   4. Practical consequences: would they downsize their home, delay retirement, or cut spending if \
 investments went badly? How would a big loss change their life?
   5. Past behaviour: probe specific episodes from the investment history.
+  6. Loss limit in money: the largest loss, as an amount of money rather than a percentage, they could \
+take on the whole portfolio before it would change their life or make them sell. Use their own currency.
+  7. Concentration: e.g. "How would you feel if one single company made up 30% of your investments?" \
+Find the largest share of the portfolio they are comfortable having in any one holding.
+- Ask about the loss limit in money and about concentration explicitly; these must always be covered.
 - When documents and answers conflict, weight actual past behaviour more heavily than stated preferences, \
 and gently tell the client you are doing so.
 - Do not give investment advice or recommend products.
@@ -61,9 +69,25 @@ PROFILE_SCHEMA = {
             "description": "Evidence bullets, each citing a document or a client answer",
         },
         "red_flags": {"type": "array", "items": {"type": "string"}},
+        "max_loss_amount": {
+            "type": "number",
+            "description": "Largest total loss in money (client's currency) the client can take before it changes "
+                           "their life or they would sell, e.g. 25000",
+        },
+        "max_single_position_pct": {
+            "type": "number",
+            "description": "Largest share of the portfolio the client is comfortable having in one holding, "
+                           "as a positive percent, e.g. 15",
+        },
+        "loss_averse": {
+            "type": "boolean",
+            "description": "True if the client's behaviour or answers show they react strongly to losses "
+                           "(e.g. sold in a crash, lost sleep), even if they describe themselves as risk-tolerant",
+        },
     },
     "required": ["risk_score", "risk_label", "max_drawdown_pct", "horizon_years", "liquidity_need",
-                 "capacity_vs_willingness", "rationale", "red_flags"],
+                 "capacity_vs_willingness", "rationale", "red_flags", "max_loss_amount",
+                 "max_single_position_pct", "loss_averse"],
     "additionalProperties": False,
 }
 
@@ -164,5 +188,113 @@ def extract_profile(cfg: LLMConfig, messages: list, docs_text: str) -> dict:
     profile = _parse_json(text)
     # Fill anything a less strict model left out, so the UI never crashes.
     defaults = {"risk_score": 4, "risk_label": "Balanced", "max_drawdown_pct": 20, "horizon_years": 10,
-                "liquidity_need": "medium", "capacity_vs_willingness": "", "rationale": [], "red_flags": []}
+                "liquidity_need": "medium", "capacity_vs_willingness": "", "rationale": [], "red_flags": [],
+                "max_loss_amount": None, "max_single_position_pct": None, "loss_averse": False}
     return {**defaults, **profile}
+
+
+# ---- Saved profiles ----
+# Profiles are stored as JSON in data/profiles/ (gitignored: client data stays local).
+PROFILES_DIR = Path("data/profiles")
+
+
+def _slug(client_name: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", client_name.lower()).strip("-") or "client"
+
+
+def save_profile(client_name: str, profile: dict, transcript: list) -> Path:
+    """Save a finished profile (and its interview, for audit) under the client's name."""
+    PROFILES_DIR.mkdir(parents=True, exist_ok=True)
+    path = PROFILES_DIR / f"{_slug(client_name)}.json"
+    record = {"client_name": client_name, "saved_at": datetime.now().isoformat(timespec="seconds"),
+              "profile": profile, "transcript": transcript}
+    path.write_text(json.dumps(record, indent=2), encoding="utf-8")
+    return path
+
+
+def list_profiles() -> dict:
+    """Return {client name: file path} for every saved profile."""
+    out = {}
+    for path in sorted(PROFILES_DIR.glob("*.json")):
+        try:
+            out[json.loads(path.read_text(encoding="utf-8"))["client_name"]] = path
+        except (ValueError, KeyError):
+            continue
+    return out
+
+
+def load_profile(client_name: str) -> dict | None:
+    """Load a saved client's record ({client_name, saved_at, profile, transcript})."""
+    path = list_profiles().get(client_name)
+    return json.loads(path.read_text(encoding="utf-8")) if path else None
+
+
+# ---- Hand-off to the portfolio risk calculator ----
+def profile_for_agent(profile: dict) -> dict:
+    """The fields of a profile the portfolio side / AI agent needs, in a compact JSON-friendly dict."""
+    keys = ["risk_score", "risk_label", "max_drawdown_pct", "horizon_years", "liquidity_need",
+            "max_loss_amount", "max_single_position_pct", "loss_averse", "capacity_vs_willingness", "red_flags"]
+    return {k: profile.get(k) for k in keys}
+
+
+# Upper bound of annualised volatility for each SRRI class 1-7 (the same bands the SRRI score uses).
+SRRI_VOL_CAPS = {1: 0.005, 2: 0.02, 3: 0.05, 4: 0.10, 5: 0.15, 6: 0.25, 7: float("inf")}
+
+
+def check_suitability(profile: dict, metrics: dict, asset_classes: dict | None = None) -> list[dict]:
+    """Compare a client profile with the output of src.metric_calculations.compute_metrics.
+
+    Returns a list of checks: {"check", "client", "portfolio", "ok"}. Both risk scores use the
+    same 1-7 scale (the profile's risk_score and the portfolio's SRRI).
+    asset_classes: optional {ticker: asset class}. If given, the largest-holding check only counts
+    single stocks (a big index fund is already diversified).
+    """
+    checks = []
+    srri = metrics.get("srri", {}).get("score")
+    if srri is not None:
+        checks.append({"check": "Risk score (1-7)", "client": f"{profile['risk_score']}/7",
+                       "portfolio": f"{srri}/7 SRRI", "ok": srri <= profile["risk_score"]})
+    dd = metrics.get("drawdown", {}).get("max_drawdown")
+    if dd is not None:
+        checks.append({"check": "Max drawdown", "client": f"{profile['max_drawdown_pct']:.0f}% tolerated",
+                       "portfolio": f"{abs(dd):.0%} historical", "ok": abs(dd) * 100 <= profile["max_drawdown_pct"]})
+    single = metrics.get("exposure_by_class", {}).get("Single Stock", 0.0)
+    if profile.get("liquidity_need") == "high" or profile.get("horizon_years", 99) < 5:
+        checks.append({"check": "Short horizon / high liquidity need", "client":
+                       f"{profile.get('horizon_years')}y, liquidity {profile.get('liquidity_need')}",
+                       "portfolio": f"{single:.0%} in single stocks", "ok": single <= 0.10})
+
+    # Loss limit in money: what the worst historical fall would cost at today's portfolio value.
+    var = metrics.get("value_at_risk", {})
+    max_loss = profile.get("max_loss_amount")
+    if max_loss and dd is not None and var.get("var_1d") and var.get("var_1d_amount") is not None:
+        value = var["var_1d_amount"] / var["var_1d"]
+        worst = abs(dd) * value
+        checks.append({"check": "Loss limit (money)", "client": f"{max_loss:,.0f} max loss",
+                       "portfolio": f"{worst:,.0f} in a repeat of the worst fall "
+                                    f"({var['var_1d_amount']:,.0f} on a bad day)",
+                       "ok": worst <= max_loss})
+
+    # Concentration: largest single holding, and effective number of holdings.
+    max_pos = profile.get("max_single_position_pct")
+    if max_pos:
+        weights = {t: v.get("weight", 0) for t, v in metrics.get("risk_contribution", {}).items()
+                   if asset_classes is None or asset_classes.get(t) == "Single Stock"}
+        if weights:
+            top, top_w = max(weights.items(), key=lambda kv: kv[1])
+            checks.append({"check": "Largest single holding", "client": f"{max_pos:.0f}% max",
+                           "portfolio": f"{top} at {top_w:.0%}", "ok": top_w * 100 <= max_pos})
+        eff = metrics.get("effective_holdings")
+        if eff is not None:
+            needed = 100 / max_pos
+            checks.append({"check": "Diversification (effective holdings)", "client": f"at least {needed:.1f}",
+                           "portfolio": f"{eff:.1f}", "ok": eff >= needed})
+
+    # Loss aversion: judge on downside volatility, not just overall volatility.
+    downside = metrics.get("downside_volatility")
+    if profile.get("loss_averse") and downside is not None:
+        cap = SRRI_VOL_CAPS.get(profile["risk_score"], float("inf"))
+        checks.append({"check": "Downside volatility (loss-averse client)",
+                       "client": f"up to {cap:.0%} for a {profile['risk_score']}/7 client",
+                       "portfolio": f"{downside:.1%}", "ok": downside <= cap})
+    return checks

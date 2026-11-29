@@ -68,6 +68,16 @@ def call_llm(fn, *args):
 def load_sample_client():
     parts = [f"=== {p.name} ===\n{p.read_text(encoding='utf-8')}" for p in sorted(SAMPLE_DIR.glob("*"))]
     st.session_state.notes = "\n\n".join(parts)
+    if not st.session_state.get("client_name"):
+        st.session_state.client_name = "Alex Morgan (sample)"
+
+
+def load_saved_client():
+    record = profiler.load_profile(st.session_state.get("saved_client"))
+    if record:
+        st.session_state.client_name = record["client_name"]
+        st.session_state.profile = record["profile"]
+        st.session_state.profile_msgs = record["transcript"]
 
 
 universe = load_universe()
@@ -98,7 +108,8 @@ with st.sidebar:
     st.header("2. About you")
     profile = st.session_state.profile
     if profile:
-        st.success(f"Profiled: **{profile['risk_label']}** ({profile['risk_score']}/7)")
+        st.success(f"{st.session_state.get('client_name') or 'Client'}: "
+                   f"**{profile['risk_label']}** ({profile['risk_score']}/7)")
         st.caption(f"Max drawdown tolerance: {profile['max_drawdown_pct']:.0f}% · "
                    f"Horizon: {profile['horizon_years']}y · Liquidity need: {profile['liquidity_need']}")
         risk_tolerance, horizon = profile["risk_label"], profile["horizon_years"]
@@ -111,6 +122,13 @@ tab_profiler, tab_portfolio = st.tabs(["1. Client profiler", "2. Portfolio risk"
 
 # ---- Tab 1: Client profiler ----
 with tab_profiler:
+    name_col, saved_col, load_col = st.columns([3, 3, 1], vertical_alignment="bottom")
+    name_col.text_input("Client name", key="client_name", placeholder="e.g. Alex Morgan")
+    saved = list(profiler.list_profiles())
+    saved_col.selectbox("Saved clients", saved, index=None, key="saved_client",
+                        placeholder="No saved clients yet" if not saved else "Choose a client…")
+    load_col.button("Load", on_click=load_saved_client, disabled=not saved, width="stretch")
+
     with st.expander("Client documents", expanded=not st.session_state.profile_msgs):
         uploads = st.file_uploader("Meeting minutes, notes, investment history",
                                    type=["txt", "md", "csv", "pdf"], accept_multiple_files=True)
@@ -151,6 +169,9 @@ with tab_profiler:
             result = call_llm(profiler.extract_profile, msgs, st.session_state.docs_text)
         if result:
             st.session_state.profile = result
+            name = st.session_state.get("client_name") or "Unnamed client"
+            profiler.save_profile(name, result, msgs)
+            st.toast(f"Saved profile for {name}")
             st.rerun()
 
     p = st.session_state.profile
@@ -161,6 +182,11 @@ with tab_profiler:
         m2.metric("Max drawdown tolerance", f"{p['max_drawdown_pct']:.0f}%")
         m3.metric("Horizon", f"{p['horizon_years']} years")
         m4.metric("Liquidity need", p["liquidity_need"].title())
+        m5, m6, m7, _ = st.columns(4)
+        max_loss, max_pos = p.get("max_loss_amount"), p.get("max_single_position_pct")
+        m5.metric("Max loss (money)", f"{max_loss:,.0f}" if max_loss else "—")
+        m6.metric("Max in one holding", f"{max_pos:.0f}%" if max_pos else "—")
+        m7.metric("Loss-averse", "Yes" if p.get("loss_averse") else "No")
         st.info(p["capacity_vs_willingness"])
         left, right = st.columns(2)
         left.markdown("**Evidence**\n" + "\n".join(f"- {r}" for r in p["rationale"]))

@@ -221,3 +221,6 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Client risk profiles (personal data, keep local)
+data/profiles/
