@@ -1,13 +1,14 @@
 [theme]
 base = "light"
-primaryColor = "#6C63FF"
-backgroundColor = "#FFFFFF"
-secondaryBackgroundColor = "#F4F2FF"
-textColor = "#232946"
+primaryColor = "#1B6B5A"
+backgroundColor = "#FAF8F5"
+secondaryBackgroundColor = "#F2EFE9"
+textColor = "#1E242B"
 font = "Nunito:https://fonts.googleapis.com/css2?family=Nunito:wght@400;600;700;800&display=swap, sans-serif"
-headingFontWeights = [800, 700]
-baseRadius = "large"
+codeFont = "Source Code Pro:https://fonts.googleapis.com/css2?family=Source+Code+Pro:wght@400;600&display=swap, monospace"
+headingFontWeights = [800, 800]
+baseRadius = "16px"
 buttonRadius = "full"
-borderColor = "#E4E0FF"
+borderColor = "#E4DFD5"
 showWidgetBorder = true
-chartCategoricalColors = ["#6C63FF", "#FF8A65", "#26C6DA", "#FFCA28", "#66BB6A", "#EC6FCF", "#42A5F5", "#AB8DFF"]
+chartCategoricalColors = ["#1B6B5A", "#E06D53", "#2A9D8F", "#D99B26", "#3D9970", "#8A5A8E", "#3A86C8", "#737A84"]
