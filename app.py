@@ -2,7 +2,6 @@ import os
 from pathlib import Path
 
 import anthropic
-import openai
 import pandas as pd
 import plotly.express as px
 import streamlit as st
@@ -82,54 +81,43 @@ def load_fx(currencies, period="5y"):
     return out
 
 
-# Secret names for a host-provided key (Streamlit Cloud "Secrets" or .streamlit/secrets.toml), so judges
-# can use the app without pasting their own. Never commit real keys to the repo.
-DEMO_KEY_SECRETS = {"Anthropic (Claude)": "ANTHROPIC_API_KEY", "OpenAI": "OPENAI_API_KEY",
-                    "Google Gemini": "GEMINI_API_KEY", "OpenRouter": "OPENROUTER_API_KEY"}
+# Everyone uses the host's Claude key from Streamlit secrets (Cloud "Secrets" or .streamlit/secrets.toml).
+# Never commit real keys to the repo.
+LLM_PROVIDER = "Anthropic (Claude)"
 
 
-def demo_api_key(provider):
-    name = DEMO_KEY_SECRETS.get(provider)
-    if not name:
-        return ""
+def _secret(name, default=""):
     try:
-        return str(st.secrets.get(name, "")).strip()
+        return str(st.secrets.get(name, default)).strip()
     except Exception:  # no secrets file configured
-        return ""
+        return default
 
 
 def call_llm(fn, *args):
-    """Run a profiler call with the sidebar's LLM settings, showing errors instead of crashing the demo."""
-    ss = st.session_state
-    provider = ss.get("llm_provider", next(iter(profiler.PROVIDERS)))
+    """Run a profiler call with the hosted Claude key, showing errors instead of crashing the demo."""
     cfg = profiler.LLMConfig(
-        provider=provider,
-        model=(ss.get(f"llm_model_{provider}") or "").strip(),
-        api_key=(ss.get("llm_api_key") or "").strip() or demo_api_key(provider),
-        # A custom base URL only applies to "Other", so a hosted demo key can't be sent to a visitor's endpoint.
-        base_url=((ss.get("llm_base_url") or "").strip() if provider.startswith("Other") else None)
-        or profiler.PROVIDERS[provider]["base_url"],
+        provider=LLM_PROVIDER,
+        model=_secret("ANTHROPIC_MODEL") or profiler.PROVIDERS[LLM_PROVIDER]["default_model"],
+        api_key=_secret("ANTHROPIC_API_KEY"),
+        base_url=None,
     )
     if not cfg.api_key:
-        st.error("Add your API key in the sidebar first.")
-        return None
-    if not cfg.model:
-        st.error("Enter a model name in the sidebar.")
+        st.error("The AI isn't set up yet: add ANTHROPIC_API_KEY to the app's secrets.")
         return None
     try:
         return fn(cfg, *args)
-    except (anthropic.AuthenticationError, openai.AuthenticationError):
-        st.error(f"{provider} rejected that API key. Check it in the sidebar.")
-    except (anthropic.RateLimitError, openai.RateLimitError):
+    except anthropic.AuthenticationError:
+        st.error("The AI key was rejected. Check ANTHROPIC_API_KEY in the app's secrets.")
+    except anthropic.RateLimitError:
         st.error("Rate limited (or out of credit). Wait a few seconds and try again.")
-    except (anthropic.NotFoundError, openai.NotFoundError):
-        st.error(f"Model '{cfg.model}' wasn't found on {provider}. Check the model name.")
-    except (anthropic.APIStatusError, openai.APIStatusError) as e:
+    except anthropic.NotFoundError:
+        st.error(f"Model '{cfg.model}' wasn't found. Check ANTHROPIC_MODEL in the app's secrets.")
+    except anthropic.APIStatusError as e:
         st.error(f"API error ({e.status_code}): {e.message}")
-    except (anthropic.APIConnectionError, openai.APIConnectionError):
-        st.error("Couldn't reach the API. Check your internet connection and base URL.")
+    except anthropic.APIConnectionError:
+        st.error("Couldn't reach the AI service. Check your internet connection.")
     except ValueError:
-        st.error("The model didn't return a usable profile. Try again or use a stronger model.")
+        st.error("The model didn't return a usable profile. Try again.")
     return None
 
 
@@ -165,15 +153,6 @@ st.title("Your money, first steps")
 
 # ---- Sidebar ----
 with st.sidebar:
-    st.header("AI model")
-    provider = st.selectbox("Provider", list(profiler.PROVIDERS), key="llm_provider")
-    st.text_input("Model", value=profiler.PROVIDERS[provider]["default_model"], key=f"llm_model_{provider}")
-    has_demo_key = bool(demo_api_key(provider))
-    st.text_input("API key", type="password", key="llm_api_key",
-                  placeholder="Optional: using the demo key" if has_demo_key else None)
-    if provider.startswith("Other"):
-        st.text_input("Base URL", placeholder="e.g. http://localhost:11434/v1", key="llm_base_url")
-
     st.header("1. Build your portfolio")
     choice = st.selectbox("Search assets", labels, index=None, accept_new_options=True,
                           placeholder="Pick one, or type any ticker…",
