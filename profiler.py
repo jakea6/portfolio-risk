@@ -1,5 +1,5 @@
-"""Client risk profiler: a Claude-powered interview that turns client documents
-and answers into a structured risk profile for the portfolio risk calculator."""
+"""Risk profiler: a Claude-powered chat with the user that turns their answers (and any
+documents they chose to share) into a structured risk profile for the portfolio checks."""
 
 import io
 import json
@@ -14,35 +14,27 @@ from pypdf import PdfReader
 
 READY_MARKER = "PROFILE_READY"
 
-SYSTEM_PROMPT = f"""You are a client risk profiler working for a wealth manager. You are talking directly \
-to the CLIENT (not the adviser). Your job is to determine their true tolerance for investment risk.
+SYSTEM_PROMPT = f"""You are a friendly money guide on a website for people early in their careers who earn well but have not started investing. You are talking directly to the USER. Your job is to understand how much investment risk suits them, so the site can show them useful next steps. You are not a financial adviser and you never recommend products.
 
-You have the client's documents (meeting minutes, adviser notes, investment history) below. Use them.
+The user may have chosen to share some documents (statements, investment history, notes). They are below. They are optional; often there are none.
 
-How to run the interview:
-- First message: greet the client warmly, give a 2-3 sentence summary of what their documents suggest \
-about them, and point out any gap between what they SAY about risk and what they have actually DONE \
-(e.g. selling in a crash). Then ask your first question.
-- Ask exactly ONE question per message. Keep messages short (under 120 words). Plain English, no jargon.
+How to run the chat:
+- First message: say hello warmly, then in 2-3 short sentences explain what happens: about 7 quick questions, why you ask them (to understand how they would feel about ups and downs), and that only they see their answers unless they later choose to share them with an adviser. Then ask your first question.
+- Never open by summarising their documents back to them, and never tell them they are inconsistent. Use anything in the documents (e.g. selling in a crash) to choose your questions, and ask about it gently and neutrally, e.g. "I can see you sold some investments in March 2020. What was going on for you then?"
+- Ask exactly ONE question per message. Keep messages short (under 100 words). Plain English, no jargon; if you must use a term, explain it in a few words. It is fine for them to say "not sure"; if they do, offer a simpler version of the question.
+- Use amounts that fit someone starting out (e.g. "If you had £10,000 invested..."), in their own currency.
 - Cover these areas over about 6-8 questions, adapting to their answers:
-  1. Capacity for risk: time horizon, income stability, emergency savings, upcoming large expenses, dependants.
-  2. Willingness, quantitative: e.g. "If your £100,000 portfolio fell to £X, at what X would you sell?"
-  3. Willingness, thought experiments: e.g. "Would you rather a guaranteed £5,000, or a 50/50 chance of \
-£0 or £12,000?"
-  4. Practical consequences: would they downsize their home, delay retirement, or cut spending if \
-investments went badly? How would a big loss change their life?
-  5. Past behaviour: probe specific episodes from the investment history.
-  6. Loss limit in money: the largest loss, as an amount of money rather than a percentage, they could \
-take on the whole portfolio before it would change their life or make them sell. Use their own currency.
-  7. Concentration: e.g. "How would you feel if one single company made up 30% of your investments?" \
-Find the largest share of the portfolio they are comfortable having in any one holding.
+  1. Capacity for risk: when they might need the money (e.g. a house deposit), job security, emergency savings, debts, people who depend on them.
+  2. Willingness, in numbers: e.g. "If £10,000 you'd invested fell to £X, at what X would you want to sell?"
+  3. Willingness, thought experiments: e.g. "Would you rather a guaranteed £500, or a 50/50 chance of £0 or £1,200?"
+  4. Practical consequences: would a big fall change their plans (moving out, buying a home, travel)?
+  5. Past behaviour: any investing they have already done and how they reacted to falls.
+  6. Loss limit in money: the largest loss, as an amount of money rather than a percentage, they could take on everything they invest before it would change their life or make them sell.
+  7. Concentration: e.g. "How would you feel if one single company made up 30% of your investments?" Find the largest share they are comfortable having in any one holding.
 - Ask about the loss limit in money and about concentration explicitly; these must always be covered.
-- When documents and answers conflict, weight actual past behaviour more heavily than stated preferences, \
-and gently tell the client you are doing so.
-- Do not give investment advice or recommend products.
-- Once you have enough evidence (normally after 6-8 answers), thank the client, give a one-paragraph \
-plain-English summary of their risk profile, and end that final message with the exact token {READY_MARKER} \
-on its own line. Never use that token before then."""
+- When stated preferences and past behaviour differ, weight the behaviour more heavily, but do not point this out as a criticism.
+- Do not give investment advice or recommend products, platforms or funds.
+- Once you have enough evidence (normally after 6-8 answers), thank them and give a one-paragraph plain-English summary of what you've learned about how they feel about risk. Describe them, do not tell them what to buy. Say they can see their results and next steps on the site. End that final message with the exact token {READY_MARKER} on its own line. Never use that token before then."""
 
 PROFILE_SCHEMA = {
     "type": "object",
@@ -178,8 +170,11 @@ def extract_profile(cfg: LLMConfig, messages: list, docs_text: str) -> dict:
     transcript = "\n\n".join(f"{m['role'].upper()}: {m['content']}" for m in messages)
     text = _complete(
         cfg,
-        system=("You are a risk analyst. From the client documents and interview transcript, produce the "
-                "client's risk profile. Weight demonstrated past behaviour over stated preferences.\n\n"
+        system=("You are a risk analyst. From the interview transcript and any documents the user chose to "
+                "share, produce the user's risk profile. Weight demonstrated past behaviour over stated "
+                "preferences. The user reads this profile themselves, so write capacity_vs_willingness, "
+                "rationale and red_flags to them as 'you', in plain, kind, neutral English: describe, never "
+                "criticise (e.g. 'You sold some investments in March 2020' rather than 'panic selling').\n\n"
                 + _docs_block(docs_text)),
         messages=[{"role": "user", "content": f"<interview_transcript>\n{transcript}\n</interview_transcript>"}],
         max_tokens=4000,
@@ -253,15 +248,15 @@ def check_suitability(profile: dict, metrics: dict, asset_classes: dict | None =
     srri = metrics.get("srri", {}).get("score")
     if srri is not None:
         checks.append({"check": "Risk score (1-7)", "client": f"{profile['risk_score']}/7",
-                       "portfolio": f"{srri}/7 SRRI", "ok": srri <= profile["risk_score"]})
+                       "portfolio": f"{srri}/7 (based on past ups and downs)", "ok": srri <= profile["risk_score"]})
     dd = metrics.get("drawdown", {}).get("max_drawdown")
     if dd is not None:
-        checks.append({"check": "Max drawdown", "client": f"{profile['max_drawdown_pct']:.0f}% tolerated",
-                       "portfolio": f"{abs(dd):.0%} historical", "ok": abs(dd) * 100 <= profile["max_drawdown_pct"]})
+        checks.append({"check": "Biggest fall", "client": f"up to {profile['max_drawdown_pct']:.0f}%",
+                       "portfolio": f"{abs(dd):.0%} at its worst in the last 5 years", "ok": abs(dd) * 100 <= profile["max_drawdown_pct"]})
     single = metrics.get("exposure_by_class", {}).get("Single Stock", 0.0)
     if profile.get("liquidity_need") == "high" or profile.get("horizon_years", 99) < 5:
-        checks.append({"check": "Short horizon / high liquidity need", "client":
-                       f"{profile.get('horizon_years')}y, liquidity {profile.get('liquidity_need')}",
+        checks.append({"check": "Needing the money soon", "client":
+                       f"in {profile.get('horizon_years')} years, need for cash {profile.get('liquidity_need')}",
                        "portfolio": f"{single:.0%} in single stocks", "ok": single <= 0.10})
 
     # Loss limit in money: what the worst historical fall would cost at today's portfolio value.
@@ -270,9 +265,9 @@ def check_suitability(profile: dict, metrics: dict, asset_classes: dict | None =
     if max_loss and dd is not None and var.get("var_1d") and var.get("var_1d_amount") is not None:
         value = var["var_1d_amount"] / var["var_1d"]
         worst = abs(dd) * value
-        checks.append({"check": "Loss limit (money)", "client": f"{max_loss:,.0f} max loss",
-                       "portfolio": f"{worst:,.0f} in a repeat of the worst fall "
-                                    f"({var['var_1d_amount']:,.0f} on a bad day)",
+        checks.append({"check": "Largest loss in money", "client": f"up to £{max_loss:,.0f}",
+                       "portfolio": f"about £{worst:,.0f} if the worst fall happened again "
+                                    f"(about £{var['var_1d_amount']:,.0f} on a bad day)",
                        "ok": worst <= max_loss})
 
     # Concentration: largest single holding, and effective number of holdings.
@@ -282,19 +277,19 @@ def check_suitability(profile: dict, metrics: dict, asset_classes: dict | None =
                    if asset_classes is None or asset_classes.get(t) == "Single Stock"}
         if weights:
             top, top_w = max(weights.items(), key=lambda kv: kv[1])
-            checks.append({"check": "Largest single holding", "client": f"{max_pos:.0f}% max",
+            checks.append({"check": "Most in one company", "client": f"up to {max_pos:.0f}%",
                            "portfolio": f"{top} at {top_w:.0%}", "ok": top_w * 100 <= max_pos})
         eff = metrics.get("effective_holdings")
         if eff is not None:
             needed = 100 / max_pos
-            checks.append({"check": "Diversification (effective holdings)", "client": f"at least {needed:.1f}",
-                           "portfolio": f"{eff:.1f}", "ok": eff >= needed})
+            checks.append({"check": "How spread out it is", "client": f"like at least {needed:.1f} equal holdings",
+                           "portfolio": f"like {eff:.1f} equal holdings", "ok": eff >= needed})
 
     # Loss aversion: judge on downside volatility, not just overall volatility.
     downside = metrics.get("downside_volatility")
     if profile.get("loss_averse") and downside is not None:
         cap = SRRI_VOL_CAPS.get(profile["risk_score"], float("inf"))
-        checks.append({"check": "Downside volatility (loss-averse client)",
-                       "client": f"up to {cap:.0%} for a {profile['risk_score']}/7 client",
+        checks.append({"check": "How much it swings down (you feel losses strongly)",
+                       "client": f"up to {cap:.0%} for a {profile['risk_score']}/7 risk score",
                        "portfolio": f"{downside:.1%}", "ok": downside <= cap})
     return checks
