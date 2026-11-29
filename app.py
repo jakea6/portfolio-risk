@@ -9,6 +9,8 @@ import streamlit as st
 import yfinance as yf
 
 import profiler
+from src.first_steps import DONE, NEXT, TAX_YEAR, build_checklist
+from src.fx import currency_risk, fx_symbol, needs_fx, to_gbp
 from src.metric_calculations import compute_metrics
 
 BENCHMARK = "SPY"
@@ -30,6 +32,54 @@ def load_prices(tickers, period="5y"):
     if isinstance(data, pd.Series):
         data = data.to_frame(tickers[0])
     return data.dropna(how="all")
+
+
+QUOTE_TYPE_CLASS = {"EQUITY": "Single Stock", "ETF": "Fund (not classified)",
+                    "MUTUALFUND": "Fund (not classified)", "CRYPTOCURRENCY": "Crypto"}
+
+
+@st.cache_data(ttl=86400, show_spinner=False)
+def lookup_asset(ticker):
+    """Name, asset class and currency for any Yahoo ticker, or None if it has no price data."""
+    try:
+        t = yf.Ticker(ticker)
+        if t.history(period="5d").empty:
+            return None
+        fi = t.fast_info
+        try:
+            name = t.info.get("shortName") or ticker
+        except Exception:
+            name = ticker
+        return {"ticker": ticker, "name": name, "currency": fi["currency"],
+                "asset_class": QUOTE_TYPE_CLASS.get(fi["quoteType"], "Other")}
+    except Exception:
+        return None
+
+
+@st.cache_data(ttl=86400, show_spinner=False)
+def get_currencies(tickers):
+    out = {}
+    for t in tickers:
+        try:
+            out[t] = yf.Ticker(t).fast_info["currency"]
+        except Exception:
+            out[t] = None
+    return out
+
+
+@st.cache_data(ttl=3600, show_spinner=False)
+def load_fx(currencies, period="5y"):
+    """{currency: units per £1} for each non-GBP currency; missing ones are left out."""
+    out = {}
+    for cur in currencies:
+        try:
+            s = yf.download(fx_symbol(cur), period=period, auto_adjust=True, progress=False)["Close"]
+            s = s.iloc[:, 0] if isinstance(s, pd.DataFrame) else s
+            if not s.dropna().empty:
+                out[cur] = s.dropna()
+        except Exception:
+            pass
+    return out
 
 
 def call_llm(fn, *args):
@@ -84,10 +134,16 @@ universe = load_universe()
 labels = universe["ticker"] + " – " + universe["name"]
 label_to_ticker = dict(zip(labels, universe["ticker"]))
 
-for k, v in {"holdings": {}, "profile_msgs": [], "profile": None, "docs_text": ""}.items():
+for k, v in {"holdings": {}, "profile_msgs": [], "profile": None, "docs_text": "",
+             "first_steps": None, "portfolio_summary": None, "extra_assets": {}}.items():
     st.session_state.setdefault(k, v)
 
-st.title("Test 2")
+# Every asset the user can hold: the starter list plus any ticker they've added themselves.
+assets = pd.concat([universe, pd.DataFrame(list(st.session_state.extra_assets.values()),
+                                           columns=["ticker", "name", "asset_class"])], ignore_index=True)
+assets = assets.drop_duplicates("ticker")
+
+st.title("Your money, first steps")
 
 # ---- Sidebar ----
 with st.sidebar:
@@ -99,50 +155,67 @@ with st.sidebar:
         st.text_input("Base URL", placeholder="e.g. http://localhost:11434/v1", key="llm_base_url")
 
     st.header("1. Build your portfolio")
-    choice = st.selectbox("Search assets", labels, index=None, placeholder="Type a ticker or name…")
+    choice = st.selectbox("Search assets", labels, index=None, accept_new_options=True,
+                          placeholder="Pick one, or type any ticker…",
+                          help="Use the Yahoo Finance ticker, e.g. VUSA.L for a London-listed fund, AAPL for Apple.")
     qty = st.number_input("Quantity (shares)", min_value=0.0, value=10.0, step=1.0)
     if st.button("Add to portfolio", width="stretch", disabled=choice is None):
-        t = label_to_ticker[choice]
-        st.session_state.holdings[t] = st.session_state.holdings.get(t, 0) + qty
+        t = label_to_ticker.get(choice)
+        if t is None:  # typed ticker that isn't in the starter list
+            with st.spinner("Looking it up…"):
+                found = lookup_asset(choice.strip().upper())
+            if found:
+                t = found["ticker"]
+                st.session_state.extra_assets[t] = {k: found[k] for k in ("ticker", "name", "asset_class")}
+            else:
+                st.error(f"Couldn't find prices for '{choice}'. Check the ticker on Yahoo Finance.")
+        if t:
+            st.session_state.holdings[t] = st.session_state.holdings.get(t, 0) + qty
+            st.rerun()
 
     st.header("2. About you")
     profile = st.session_state.profile
     if profile:
-        st.success(f"{st.session_state.get('client_name') or 'Client'}: "
+        st.success(f"{st.session_state.get('client_name') or 'You'}: "
                    f"**{profile['risk_label']}** ({profile['risk_score']}/7)")
-        st.caption(f"Max drawdown tolerance: {profile['max_drawdown_pct']:.0f}% · "
-                   f"Horizon: {profile['horizon_years']}y · Liquidity need: {profile['liquidity_need']}")
+        st.caption(f"Largest fall you're comfortable with: {profile['max_drawdown_pct']:.0f}% · "
+                   f"Horizon: {profile['horizon_years']}y · Need for cash: {profile['liquidity_need']}")
         risk_tolerance, horizon = profile["risk_label"], profile["horizon_years"]
     else:
-        st.caption("Run the client profiler, or set manually:")
+        st.caption("Do the 'About you' chat, or set these yourself:")
         risk_tolerance = st.select_slider("Risk tolerance", ["Low", "Medium", "High"], value="Medium")
         horizon = st.slider("Investment horizon (years)", 1, 30, 10)
 
-tab_profiler, tab_portfolio = st.tabs(["1. Client profiler", "2. Portfolio risk"])
+    # Demo-only controls: other people's saved profiles must never appear in a real user's view.
+    with st.expander("Demo tools"):
+        saved = list(profiler.list_profiles())
+        st.selectbox("Saved profiles", saved, index=None, key="saved_client",
+                     placeholder="No saved profiles yet" if not saved else "Choose one…")
+        st.button("Load profile", on_click=load_saved_client, disabled=not saved, width="stretch")
+        st.button("Load sample user", on_click=load_sample_client, width="stretch")
 
-# ---- Tab 1: Client profiler ----
+tab_profiler, tab_steps, tab_portfolio, tab_adviser = st.tabs(
+    ["1. About you", "2. First steps", "3. Test a portfolio", "4. Talk to an adviser"])
+
+# ---- Tab 1: About you (risk chat) ----
 with tab_profiler:
-    name_col, saved_col, load_col = st.columns([3, 3, 1], vertical_alignment="bottom")
-    name_col.text_input("Client name", key="client_name", placeholder="e.g. Alex Morgan")
-    saved = list(profiler.list_profiles())
-    saved_col.selectbox("Saved clients", saved, index=None, key="saved_client",
-                        placeholder="No saved clients yet" if not saved else "Choose a client…")
-    load_col.button("Load", on_click=load_saved_client, disabled=not saved, width="stretch")
+    st.caption("A short chat (about 7 questions) about how you'd feel about ups and downs. "
+               "Only you see your answers unless you choose to share them with an adviser.")
+    st.text_input("Your first name (optional)", key="client_name", placeholder="e.g. Alex")
 
-    with st.expander("Client documents", expanded=not st.session_state.profile_msgs):
-        uploads = st.file_uploader("Meeting minutes, notes, investment history",
+    with st.expander("Anything you'd like to share? (optional)", expanded=False):
+        uploads = st.file_uploader("e.g. a statement or your investment history",
                                    type=["txt", "md", "csv", "pdf"], accept_multiple_files=True)
-        st.button("Load sample client", on_click=load_sample_client)
-        st.text_area("Or paste notes", key="notes", height=150)
+        st.text_area("Or tell us anything you'd like us to know", key="notes", height=120)
 
-    if st.button("Start profiling", type="primary"):
+    if st.button("Start the chat", type="primary"):
         docs = [f"=== {u.name} ===\n{profiler.extract_text(u.name, u.getvalue())}" for u in uploads or []]
         if st.session_state.get("notes"):
             docs.append(st.session_state.notes)
         st.session_state.docs_text = "\n\n".join(docs)
         st.session_state.profile = None
         msgs = [{"role": "user", "content": OPENING}]
-        with st.spinner("Reading the client's documents…"):
+        with st.spinner("Getting ready…"):
             reply = call_llm(profiler.chat, msgs, st.session_state.docs_text)
         if reply:
             st.session_state.profile_msgs = msgs + [{"role": "assistant", "content": reply}]
@@ -165,33 +238,93 @@ with tab_profiler:
                 st.rerun()
 
     if finished and st.session_state.profile is None:
-        with st.spinner("Building the risk profile…"):
+        with st.spinner("Putting your results together…"):
             result = call_llm(profiler.extract_profile, msgs, st.session_state.docs_text)
         if result:
             st.session_state.profile = result
-            name = st.session_state.get("client_name") or "Unnamed client"
+            name = st.session_state.get("client_name") or "Unnamed user"
             profiler.save_profile(name, result, msgs)
-            st.toast(f"Saved profile for {name}")
+            st.toast("Saved your results")
             st.rerun()
 
     p = st.session_state.profile
     if p:
-        st.subheader("Risk profile")
+        st.subheader("How you feel about risk")
+        st.caption("This describes you. It isn't a recommendation to buy or sell anything.")
         m1, m2, m3, m4 = st.columns(4)
         m1.metric("Risk score", f"{p['risk_score']}/7", p["risk_label"], delta_color="off")
-        m2.metric("Max drawdown tolerance", f"{p['max_drawdown_pct']:.0f}%")
+        m2.metric("Largest fall you're OK with", f"{p['max_drawdown_pct']:.0f}%")
         m3.metric("Horizon", f"{p['horizon_years']} years")
-        m4.metric("Liquidity need", p["liquidity_need"].title())
+        m4.metric("Need for cash", p["liquidity_need"].title())
         m5, m6, m7, _ = st.columns(4)
         max_loss, max_pos = p.get("max_loss_amount"), p.get("max_single_position_pct")
-        m5.metric("Max loss (money)", f"{max_loss:,.0f}" if max_loss else "—")
-        m6.metric("Max in one holding", f"{max_pos:.0f}%" if max_pos else "—")
-        m7.metric("Loss-averse", "Yes" if p.get("loss_averse") else "No")
+        m5.metric("Largest loss you could take", f"£{max_loss:,.0f}" if max_loss else "—")
+        m6.metric("Most in one holding", f"{max_pos:.0f}%" if max_pos else "—")
+        m7.metric("Feels losses strongly", "Yes" if p.get("loss_averse") else "No")
         st.info(p["capacity_vs_willingness"])
         left, right = st.columns(2)
-        left.markdown("**Evidence**\n" + "\n".join(f"- {r}" for r in p["rationale"]))
+        left.markdown("**What this is based on**\n" + "\n".join(f"- {r}" for r in p["rationale"]))
         if p["red_flags"]:
-            right.markdown("**Red flags**\n" + "\n".join(f"- {r}" for r in p["red_flags"]))
+            right.markdown("**Worth thinking about**\n" + "\n".join(f"- {r}" for r in p["red_flags"]))
+
+# ---- Tab 2: First steps (rule-based, no LLM) ----
+with tab_steps:
+    st.subheader("Where should my money go first?")
+    st.caption(f"General steps for people starting out, using {TAX_YEAR} UK rules. "
+               "Not a personal recommendation. Nothing here is sent anywhere.")
+    with st.form("first_steps_form"):
+        c1, c2, c3 = st.columns(3)
+        salary = c1.number_input("Salary before tax (£ a year)", min_value=0, value=55_000, step=1_000)
+        age = c2.number_input("Age", min_value=16, max_value=100, value=23)
+        loan = c3.selectbox("Student loan", ["None", "Plan 1", "Plan 2", "Plan 5", "Postgraduate", "Not sure"],
+                            index=2)
+        c4, c5, c6 = st.columns(3)
+        match = c4.number_input("Employer pension match (%, 0 if none or not sure)", 0.0, 30.0, 5.0, 0.5)
+        mine = c5.number_input("What you pay into your pension (%)", 0.0, 100.0, 3.0, 0.5)
+        months = c6.number_input("Easy-access savings (months of spending)", 0.0, 60.0, 1.0, 0.5)
+        c7, c8, c9 = st.columns(3)
+        isa_used = c7.number_input("Paid into ISAs this tax year (£)", min_value=0, value=0, step=500)
+        debt = c8.radio("Any credit card or overdraft debt you pay interest on?", ["No", "Yes"], horizontal=True)
+        home = c9.radio("Saving for a first home?", ["No", "Yes"], horizontal=True)
+        submitted = st.form_submit_button("Show my first steps", type="primary")
+    if submitted:
+        st.session_state.first_steps = {
+            "salary": salary, "age": age, "student_loan": loan, "employer_match_pct": match,
+            "my_pension_pct": mine, "emergency_months": months, "isa_used": isa_used,
+            "high_interest_debt": debt == "Yes", "saving_for_home": home == "Yes",
+        }
+    if st.session_state.first_steps:
+        if st.session_state.first_steps["student_loan"] == "Not sure":
+            st.caption("Not sure of your loan plan? It's shown in your Student Loans Company online account.")
+        icons = {DONE: "✅", NEXT: "👉"}
+        for i, s in enumerate(build_checklist(st.session_state.first_steps), 1):
+            with st.container(border=True):
+                st.markdown(f"**{i}. {s['step']}** {icons.get(s['status'], '🔎')} *{s['status']}*")
+                st.write(s["detail"])
+                st.caption(f"Source: {s['source']}")
+
+# ---- Tab 4: Talk to an adviser (demo hand-off). Rendered before tab 3, whose st.stop() would hide it. ----
+with tab_adviser:
+    st.subheader("Want to talk it through with someone?")
+    st.write("You can book a session with a financial adviser. You choose exactly what they see "
+             "before the session; nothing is shared unless you tick it below.")
+    share_profile = st.checkbox("My 'About you' results", disabled=not st.session_state.profile)
+    share_steps = st.checkbox("My first-steps answers", disabled=not st.session_state.first_steps)
+    share_portfolio = st.checkbox("The portfolio I tested", disabled=not st.session_state.portfolio_summary)
+    email = st.text_input("Email for the booking confirmation")
+    st.caption("Demo: no booking is made and nothing is sent. In the real product we'd show here who the "
+               "adviser is, what the session costs, and whether we're paid for the introduction.")
+    if st.button("Request a session", type="primary", disabled=not email.strip()):
+        shared = {}
+        if share_profile:
+            shared["about_you"] = profiler.profile_for_agent(st.session_state.profile)
+        if share_steps:
+            shared["first_steps"] = st.session_state.first_steps
+        if share_portfolio:
+            shared["portfolio"] = st.session_state.portfolio_summary
+        st.success("Request recorded (demo). An adviser would contact you to arrange a time.")
+        with st.expander("Exactly what the adviser would see"):
+            st.json(shared or {"note": "Nothing shared, just your email."})
 
 # ---- Tab 2: Portfolio risk ----
 with tab_portfolio:
@@ -202,11 +335,15 @@ with tab_portfolio:
 
     holdings_df = pd.DataFrame(
         {"ticker": list(st.session_state.holdings), "quantity": list(st.session_state.holdings.values())}
-    ).merge(universe, on="ticker")
+    ).merge(assets, on="ticker", how="left")
+    holdings_df["name"] = holdings_df["name"].fillna(holdings_df["ticker"])
+    holdings_df["asset_class"] = holdings_df["asset_class"].fillna("Other")
+    currencies = get_currencies(tuple(sorted(set(holdings_df["ticker"]) | {BENCHMARK})))
+    holdings_df["currency"] = holdings_df["ticker"].map(currencies).fillna("Unknown")
 
     edited = st.data_editor(
-        holdings_df[["ticker", "name", "asset_class", "quantity"]],
-        disabled=["ticker", "name", "asset_class"],
+        holdings_df[["ticker", "name", "asset_class", "currency", "quantity"]],
+        disabled=["ticker", "name", "asset_class", "currency"],
         width="stretch",
     )
 
@@ -221,11 +358,23 @@ with tab_portfolio:
         st.stop()
 
     tickers = tuple(sorted(set(edited.loc[edited["quantity"] > 0, "ticker"]) | {BENCHMARK}))
-    with st.spinner("Fetching prices…"):
-        prices = load_prices(tickers)
+    with st.spinner("Fetching prices and exchange rates…"):
+        local_prices = load_prices(tickers)
+        fx = load_fx(tuple(sorted({c for c in currencies.values() if needs_fx(c)})))
+    # Convert each day's price at that day's rate, so exchange-rate swings count as risk.
+    prices, failed = to_gbp(local_prices, currencies, fx)
+    prices = prices.ffill()  # UK and US markets close on different holidays
+    if failed:
+        st.warning("Left out because we couldn't get a reliable exchange rate or currency: "
+                   + ", ".join(failed) + ". The figures below don't include them.")
+    if BENCHMARK not in prices:
+        st.error("Couldn't convert the benchmark to pounds right now. Try again in a minute.")
+        st.stop()
 
-    latest = prices.iloc[-1]
-    edited = edited[edited["quantity"] > 0].copy()
+    latest = prices.ffill().iloc[-1]
+    edited = edited[(edited["quantity"] > 0) & edited["ticker"].isin(prices.columns)].copy()
+    if edited.empty:
+        st.stop()
     edited["price"] = edited["ticker"].map(latest)
     edited["value"] = edited["quantity"] * edited["price"]
     weights = edited.set_index("ticker")["value"] / edited["value"].sum()
@@ -234,13 +383,15 @@ with tab_portfolio:
     metrics = compute_metrics(
         prices=prices,
         weights=weights,
-        asset_classes=universe.set_index("ticker")["asset_class"],
+        asset_classes=assets.set_index("ticker")["asset_class"],
         benchmark_prices=prices[BENCHMARK],
         portfolio_value=portfolio_value,
     )
 
     c1, c2, c3, c4 = st.columns(4)
-    c1.metric("Portfolio value", f"${portfolio_value:,.0f}")
+    c1.metric("Portfolio value", f"£{portfolio_value:,.0f}",
+              help="Today's value in pounds at today's exchange rates. It changes when exchange rates move, "
+                   "even if prices don't.")
     c2.metric("Risk score (SRRI)", f"{metrics['srri']['score']} / 7",
               help=f"Annualised weekly volatility: {metrics['srri']['annualised_volatility']:.1%}")
     c3.metric("Downside volatility", f"{metrics['downside_volatility']:.1%}")
@@ -248,7 +399,7 @@ with tab_portfolio:
 
     c5, c6, c7, c8 = st.columns(4)
     var = metrics["value_at_risk"]
-    c5.metric("1-day VaR (95%)", f"${var['var_1d_amount']:,.0f}",
+    c5.metric("1-day VaR (95%)", f"£{var['var_1d_amount']:,.0f}",
               help=f"On 1 day in 20 you'd expect to lose at least {var['var_1d']:.2%}. "
                    f"Average loss on those days: {var['cvar_1d']:.2%}")
     dd = metrics["drawdown"]
@@ -256,15 +407,46 @@ with tab_portfolio:
     c7.metric(f"Beta vs {BENCHMARK}", f"{metrics['beta']:.2f}")
     c8.metric("Effective holdings", f"{metrics['effective_holdings']:.1f} of {metrics['num_holdings']}")
 
+    # Currency uncertainty: how much of the portfolio isn't in pounds, and what that adds to risk.
+    cr = currency_risk(local_prices[weights.index], prices, weights, currencies, fx, portfolio_value)
+    if cr["foreign_share"] > 0:
+        st.subheader("Exchange-rate risk")
+        st.caption("Risk figures above are in pounds and already include past exchange-rate moves. "
+                   "Exchange rates can move more in future than they have in the past five years.")
+        f1, f2, f3 = st.columns(3)
+        f1.metric("Not in pounds", f"{cr['foreign_share']:.0%}")
+        f2.metric("Yearly swings, in pounds", f"{cr['volatility_gbp']:.1%}",
+                  f"{cr['volatility_gbp'] - cr['volatility_local']:+.1%} from exchange rates", delta_color="off",
+                  help=f"In the assets' own currencies the swings would be {cr['volatility_local']:.1%} a year.")
+        f3.metric(f"If the pound moved {cr['shock']:.0%}", f"± £{cr['shock_amount']:,.0f}",
+                  help="Change in today's value from exchange rates alone, with prices unchanged.")
+        rows = [{"Currency": c, "Share of portfolio": f"{w:.0%}",
+                 "Yearly swing vs £": f"{cr['rates'][c]['yearly_volatility']:.1%}" if c in cr["rates"] else "—",
+                 "Worst fall vs £ (5 years)": f"{cr['rates'][c]['worst_fall']:.1%}" if c in cr["rates"] else "—"}
+                for c, w in cr["exposure"].items()]
+        st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
+        st.caption("Grouped by the currency each asset is priced in. A fund priced in pounds can still hold "
+                   "overseas shares (e.g. a UK-listed S&P 500 fund), so it also moves with exchange rates. "
+                   "That is already counted in the risk figures, but not in the 'Not in pounds' share.")
+
+    st.session_state.portfolio_summary = {
+        "holdings": edited.set_index("ticker")["quantity"].to_dict(),
+        "srri": metrics["srri"]["score"], "max_drawdown": round(dd["max_drawdown"], 4),
+    }
+
+    # Consumer view: numbers beside the user's own stated limits, never a suitability verdict
+    # (a verdict on specific holdings risks being regulated advice).
     profile = st.session_state.profile
     if profile:
-        tolerance = profile["max_drawdown_pct"] / 100
-        if abs(dd["max_drawdown"]) > tolerance:
-            st.error(f"Historical max drawdown {abs(dd['max_drawdown']):.0%} exceeds the client's tolerance of "
-                     f"{tolerance:.0%} ({profile['risk_label']}).")
-        else:
-            st.success(f"Historical max drawdown {abs(dd['max_drawdown']):.0%} is within the client's tolerance of "
-                       f"{tolerance:.0%} ({profile['risk_label']}).")
+        st.subheader("This portfolio next to what you told us")
+        st.caption("A comparison with your own answers, not a recommendation to buy, sell or hold anything.")
+        checks = profiler.check_suitability(profile, metrics, assets.set_index("ticker")["asset_class"].to_dict())
+        st.dataframe(pd.DataFrame([{"What": c["check"], "You said": c["client"], "This portfolio": c["portfolio"],
+                                    "Compared with you": "Within what you said" if c["ok"]
+                                    else "Beyond what you said"} for c in checks]),
+                     hide_index=True, width="stretch")
+    else:
+        st.info("Do the 'About you' chat to see this portfolio next to your own limits.")
 
     left, right = st.columns(2)
     rc = pd.DataFrame(metrics["risk_contribution"]).T.rename_axis("ticker").reset_index()
