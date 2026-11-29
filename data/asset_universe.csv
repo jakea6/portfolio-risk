@@ -1,18 +1,101 @@
-ticker,name,asset_class
-SPY,SPDR S&P 500 ETF,US Equity
-QQQ,Invesco Nasdaq 100 ETF,US Equity
-IWM,iShares Russell 2000 ETF,US Equity
-VEA,Vanguard Developed Markets ETF,Intl Equity
-VWO,Vanguard Emerging Markets ETF,Intl Equity
-AAPL,Apple,Single Stock
-MSFT,Microsoft,Single Stock
-NVDA,Nvidia,Single Stock
-AMZN,Amazon,Single Stock
-JPM,JPMorgan Chase,Single Stock
-TLT,iShares 20+ Year Treasury ETF,Bonds
-IEF,iShares 7-10 Year Treasury ETF,Bonds
-LQD,iShares Investment Grade Corp Bond ETF,Bonds
-HYG,iShares High Yield Corp Bond ETF,Bonds
-GLD,SPDR Gold Trust,Commodities
-DBC,Invesco DB Commodity Index ETF,Commodities
-VNQ,Vanguard Real Estate ETF,Real Estate
+ticker,name,asset_class,sector,industry,region,themes
+NVDA,Nvidia,Single Stock,Technology,Semiconductors,US,AI;Semiconductors
+AMD,Advanced Micro Devices,Single Stock,Technology,Semiconductors,US,AI;Semiconductors
+AVGO,Broadcom,Single Stock,Technology,Semiconductors,US,AI;Semiconductors
+TSM,Taiwan Semiconductor,Single Stock,Technology,Semiconductors,Asia,AI;Semiconductors
+ASML,ASML Holding,Single Stock,Technology,Semiconductor Equipment,Europe,AI;Semiconductors
+INTC,Intel,Single Stock,Technology,Semiconductors,US,Semiconductors
+QCOM,Qualcomm,Single Stock,Technology,Semiconductors,US,Semiconductors
+MU,Micron Technology,Single Stock,Technology,Semiconductors,US,AI;Semiconductors
+AMAT,Applied Materials,Single Stock,Technology,Semiconductor Equipment,US,Semiconductors
+AAPL,Apple,Single Stock,Technology,Consumer Electronics,US,Big Tech
+MSFT,Microsoft,Single Stock,Technology,Software,US,AI;Big Tech;Cloud
+GOOGL,Alphabet,Single Stock,Communication Services,Internet Content,US,AI;Big Tech;Cloud
+AMZN,Amazon,Single Stock,Consumer Discretionary,Internet Retail,US,AI;Big Tech;Cloud;E-commerce
+META,Meta Platforms,Single Stock,Communication Services,Internet Content,US,AI;Big Tech
+ORCL,Oracle,Single Stock,Technology,Software,US,AI;Cloud
+CRM,Salesforce,Single Stock,Technology,Software,US,AI;Cloud
+ADBE,Adobe,Single Stock,Technology,Software,US,AI
+NOW,ServiceNow,Single Stock,Technology,Software,US,AI;Cloud
+PLTR,Palantir,Single Stock,Technology,Software,US,AI;Defence
+CRWD,CrowdStrike,Single Stock,Technology,Cybersecurity,US,Cybersecurity;Cloud
+NFLX,Netflix,Single Stock,Communication Services,Entertainment,US,Streaming
+DIS,Walt Disney,Single Stock,Communication Services,Entertainment,US,Streaming
+TSLA,Tesla,Single Stock,Consumer Discretionary,Auto Manufacturers,US,Electric Vehicles;AI;Clean Energy
+LLY,Eli Lilly,Single Stock,Healthcare,Drug Manufacturers,US,Pharma;GLP-1
+NVO,Novo Nordisk,Single Stock,Healthcare,Drug Manufacturers,Europe,Pharma;GLP-1
+JNJ,Johnson & Johnson,Single Stock,Healthcare,Drug Manufacturers,US,Pharma;Dividend
+PFE,Pfizer,Single Stock,Healthcare,Drug Manufacturers,US,Pharma;Dividend
+MRK,Merck,Single Stock,Healthcare,Drug Manufacturers,US,Pharma
+ABBV,AbbVie,Single Stock,Healthcare,Drug Manufacturers,US,Pharma;Dividend
+AZN,AstraZeneca,Single Stock,Healthcare,Drug Manufacturers,Europe,Pharma
+AMGN,Amgen,Single Stock,Healthcare,Biotechnology,US,Biotech
+VRTX,Vertex Pharmaceuticals,Single Stock,Healthcare,Biotechnology,US,Biotech
+UNH,UnitedHealth Group,Single Stock,Healthcare,Healthcare Plans,US,Healthcare Services
+TMO,Thermo Fisher Scientific,Single Stock,Healthcare,Diagnostics & Research,US,Healthcare Services
+ISRG,Intuitive Surgical,Single Stock,Healthcare,Medical Devices,US,Robotics;Medical Devices
+JPM,JPMorgan Chase,Single Stock,Financials,Banks,US,Banks;Dividend
+BAC,Bank of America,Single Stock,Financials,Banks,US,Banks
+GS,Goldman Sachs,Single Stock,Financials,Capital Markets,US,Banks
+MS,Morgan Stanley,Single Stock,Financials,Capital Markets,US,Banks
+BLK,BlackRock,Single Stock,Financials,Asset Management,US,Asset Management
+BRK-B,Berkshire Hathaway,Single Stock,Financials,Insurance,US,Value
+V,Visa,Single Stock,Financials,Payments,US,Payments;Fintech
+MA,Mastercard,Single Stock,Financials,Payments,US,Payments;Fintech
+PYPL,PayPal,Single Stock,Financials,Payments,US,Payments;Fintech
+KO,Coca-Cola,Single Stock,Consumer Staples,Beverages,US,Dividend;Defensive
+PEP,PepsiCo,Single Stock,Consumer Staples,Beverages,US,Dividend;Defensive
+PG,Procter & Gamble,Single Stock,Consumer Staples,Household Products,US,Dividend;Defensive
+WMT,Walmart,Single Stock,Consumer Staples,Discount Stores,US,Defensive;E-commerce
+COST,Costco,Single Stock,Consumer Staples,Discount Stores,US,Defensive
+MCD,McDonald's,Single Stock,Consumer Discretionary,Restaurants,US,Dividend;Defensive
+NKE,Nike,Single Stock,Consumer Discretionary,Apparel,US,Consumer Brands
+HD,Home Depot,Single Stock,Consumer Discretionary,Home Improvement,US,Dividend
+XOM,Exxon Mobil,Single Stock,Energy,Oil & Gas,US,Oil & Gas;Dividend
+CVX,Chevron,Single Stock,Energy,Oil & Gas,US,Oil & Gas;Dividend
+SHEL,Shell,Single Stock,Energy,Oil & Gas,Europe,Oil & Gas;Dividend
+NEE,NextEra Energy,Single Stock,Utilities,Utilities,US,Clean Energy;Defensive
+ENPH,Enphase Energy,Single Stock,Technology,Solar,US,Clean Energy
+FSLR,First Solar,Single Stock,Technology,Solar,US,Clean Energy
+LMT,Lockheed Martin,Single Stock,Industrials,Aerospace & Defence,US,Defence
+RTX,RTX Corporation,Single Stock,Industrials,Aerospace & Defence,US,Defence
+NOC,Northrop Grumman,Single Stock,Industrials,Aerospace & Defence,US,Defence
+BA,Boeing,Single Stock,Industrials,Aerospace & Defence,US,Defence;Travel
+CAT,Caterpillar,Single Stock,Industrials,Machinery,US,Infrastructure
+HON,Honeywell,Single Stock,Industrials,Conglomerates,US,Infrastructure;Robotics
+UBER,Uber,Single Stock,Technology,Software,US,Travel
+BABA,Alibaba,Single Stock,Consumer Discretionary,Internet Retail,Asia,China;E-commerce
+SONY,Sony Group,Single Stock,Technology,Consumer Electronics,Asia,Japan;Gaming
+TM,Toyota Motor,Single Stock,Consumer Discretionary,Auto Manufacturers,Asia,Japan
+HSBC,HSBC Holdings,Single Stock,Financials,Banks,Europe,Banks;UK;Dividend
+BP,BP,Single Stock,Energy,Oil & Gas,Europe,Oil & Gas;UK;Dividend
+SPY,SPDR S&P 500 ETF,US Equity,Broad Market,Large Cap,US,Index
+QQQ,Invesco Nasdaq 100 ETF,US Equity,Broad Market,Large Cap Growth,US,Index;Big Tech
+IWM,iShares Russell 2000 ETF,US Equity,Broad Market,Small Cap,US,Index;Small Cap
+DIA,SPDR Dow Jones Industrial ETF,US Equity,Broad Market,Large Cap,US,Index
+VEA,Vanguard Developed Markets ETF,Intl Equity,Broad Market,International Developed,Global ex-US,Index;International
+VWO,Vanguard Emerging Markets ETF,Intl Equity,Broad Market,Emerging Markets,Emerging Markets,Index;Emerging Markets
+EWJ,iShares MSCI Japan ETF,Intl Equity,Broad Market,Country,Asia,Japan;International
+EWU,iShares MSCI United Kingdom ETF,Intl Equity,Broad Market,Country,Europe,UK;International
+FXI,iShares China Large-Cap ETF,Intl Equity,Broad Market,Country,Asia,China;Emerging Markets
+INDA,iShares MSCI India ETF,Intl Equity,Broad Market,Country,Asia,India;Emerging Markets
+SOXX,iShares Semiconductor ETF,US Equity,Technology,Semiconductors,US,AI;Semiconductors
+BOTZ,Global X Robotics & AI ETF,Intl Equity,Technology,Thematic,Global,AI;Robotics
+ARKK,ARK Innovation ETF,US Equity,Technology,Thematic,US,Disruptive Innovation
+ICLN,iShares Global Clean Energy ETF,Intl Equity,Utilities,Thematic,Global,Clean Energy
+ITA,iShares US Aerospace & Defense ETF,US Equity,Industrials,Aerospace & Defence,US,Defence
+IBB,iShares Biotechnology ETF,US Equity,Healthcare,Biotechnology,US,Biotech
+XLV,Health Care Select Sector SPDR,US Equity,Healthcare,Sector,US,Pharma;Defensive
+XLF,Financial Select Sector SPDR,US Equity,Financials,Sector,US,Banks
+XLE,Energy Select Sector SPDR,US Equity,Energy,Sector,US,Oil & Gas
+SHY,iShares 1-3 Year Treasury ETF,Bonds,Government Bonds,Short Duration,US,Safe Haven
+IEF,iShares 7-10 Year Treasury ETF,Bonds,Government Bonds,Intermediate Duration,US,Safe Haven
+TLT,iShares 20+ Year Treasury ETF,Bonds,Government Bonds,Long Duration,US,Safe Haven
+TIP,iShares TIPS Bond ETF,Bonds,Government Bonds,Inflation Linked,US,Inflation Hedge
+LQD,iShares Investment Grade Corp Bond ETF,Bonds,Corporate Bonds,Investment Grade,US,Income
+HYG,iShares High Yield Corp Bond ETF,Bonds,Corporate Bonds,High Yield,US,Income
+EMB,iShares JP Morgan EM Bond ETF,Bonds,Government Bonds,Emerging Markets,Emerging Markets,Income;Emerging Markets
+GLD,SPDR Gold Trust,Commodities,Precious Metals,Gold,Global,Safe Haven;Inflation Hedge
+SLV,iShares Silver Trust,Commodities,Precious Metals,Silver,Global,Inflation Hedge
+DBC,Invesco DB Commodity Index ETF,Commodities,Broad Commodities,Diversified,Global,Inflation Hedge
+VNQ,Vanguard Real Estate ETF,Real Estate,Real Estate,REITs,US,Real Estate;Income

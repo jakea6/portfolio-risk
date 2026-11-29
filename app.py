@@ -2,7 +2,6 @@ import os
 from pathlib import Path
 
 import anthropic
-import openai
 import pandas as pd
 import plotly.express as px
 import streamlit as st
@@ -26,8 +25,15 @@ def load_universe():
     return pd.read_csv("data/asset_universe.csv")
 
 
+PRICES_CACHE = Path("data/prices.csv")  # built by fetch_data.py, so the demo doesn't depend on Yahoo
+
+
 @st.cache_data(ttl=3600)
 def load_prices(tickers, period="5y"):
+    if PRICES_CACHE.exists():
+        cached = pd.read_csv(PRICES_CACHE, index_col=0, parse_dates=True)
+        if set(tickers) <= set(cached.columns):
+            return cached[list(tickers)].dropna(how="all")
     data = yf.download(list(tickers), period=period, auto_adjust=True, progress=False)["Close"]
     if isinstance(data, pd.Series):
         data = data.to_frame(tickers[0])
@@ -82,36 +88,48 @@ def load_fx(currencies, period="5y"):
     return out
 
 
+# Everyone uses the host's Claude key from Streamlit secrets (Cloud "Secrets" or .streamlit/secrets.toml).
+# Never commit real keys to the repo.
+LLM_PROVIDER = "Anthropic (Claude)"
+
+
+def _secret(name, default=""):
+    try:
+        return str(st.secrets.get(name, default)).strip()
+    except Exception:  # no secrets file configured
+        return default
+
+
+# Off by default: on a shared link every visitor could load everyone else's saved interview.
+# Turn on for local demos with SAVE_PROFILES = "true" in .streamlit/secrets.toml.
+SAVE_PROFILES = _secret("SAVE_PROFILES").lower() == "true"
+
+
 def call_llm(fn, *args):
-    """Run a profiler call with the sidebar's LLM settings, showing errors instead of crashing the demo."""
-    ss = st.session_state
-    provider = ss.get("llm_provider", next(iter(profiler.PROVIDERS)))
+    """Run a profiler call with the hosted Claude key, showing errors instead of crashing the demo."""
     cfg = profiler.LLMConfig(
-        provider=provider,
-        model=(ss.get(f"llm_model_{provider}") or "").strip(),
-        api_key=(ss.get("llm_api_key") or "").strip(),
-        base_url=(ss.get("llm_base_url") or "").strip() or profiler.PROVIDERS[provider]["base_url"],
+        provider=LLM_PROVIDER,
+        model=_secret("ANTHROPIC_MODEL") or profiler.PROVIDERS[LLM_PROVIDER]["default_model"],
+        api_key=_secret("ANTHROPIC_API_KEY"),
+        base_url=None,
     )
     if not cfg.api_key:
-        st.error("Add your API key in the sidebar first.")
-        return None
-    if not cfg.model:
-        st.error("Enter a model name in the sidebar.")
+        st.error("The AI isn't set up yet: add ANTHROPIC_API_KEY to the app's secrets.")
         return None
     try:
         return fn(cfg, *args)
-    except (anthropic.AuthenticationError, openai.AuthenticationError):
-        st.error(f"{provider} rejected that API key. Check it in the sidebar.")
-    except (anthropic.RateLimitError, openai.RateLimitError):
+    except anthropic.AuthenticationError:
+        st.error("The AI key was rejected. Check ANTHROPIC_API_KEY in the app's secrets.")
+    except anthropic.RateLimitError:
         st.error("Rate limited (or out of credit). Wait a few seconds and try again.")
-    except (anthropic.NotFoundError, openai.NotFoundError):
-        st.error(f"Model '{cfg.model}' wasn't found on {provider}. Check the model name.")
-    except (anthropic.APIStatusError, openai.APIStatusError) as e:
+    except anthropic.NotFoundError:
+        st.error(f"Model '{cfg.model}' wasn't found. Check ANTHROPIC_MODEL in the app's secrets.")
+    except anthropic.APIStatusError as e:
         st.error(f"API error ({e.status_code}): {e.message}")
-    except (anthropic.APIConnectionError, openai.APIConnectionError):
-        st.error("Couldn't reach the API. Check your internet connection and base URL.")
+    except anthropic.APIConnectionError:
+        st.error("Couldn't reach the AI service. Check your internet connection.")
     except ValueError:
-        st.error("The model didn't return a usable profile. Try again or use a stronger model.")
+        st.error("The model didn't return a usable profile. Try again.")
     return None
 
 
@@ -131,7 +149,8 @@ def load_saved_client():
 
 
 universe = load_universe()
-labels = universe["ticker"] + " – " + universe["name"]
+themes = universe["themes"].fillna("").str.replace(";", ", ") if "themes" in universe else ""
+labels = universe["ticker"] + " – " + universe["name"] + (" (" + themes + ")").where(themes != "", "")
 label_to_ticker = dict(zip(labels, universe["ticker"]))
 
 for k, v in {"holdings": {}, "profile_msgs": [], "profile": None, "docs_text": "",
@@ -147,13 +166,6 @@ st.title("Your money, first steps")
 
 # ---- Sidebar ----
 with st.sidebar:
-    st.header("AI model")
-    provider = st.selectbox("Provider", list(profiler.PROVIDERS), key="llm_provider")
-    st.text_input("Model", value=profiler.PROVIDERS[provider]["default_model"], key=f"llm_model_{provider}")
-    st.text_input("API key", type="password", key="llm_api_key")
-    if provider.startswith("Other"):
-        st.text_input("Base URL", placeholder="e.g. http://localhost:11434/v1", key="llm_base_url")
-
     st.header("1. Build your portfolio")
     choice = st.selectbox("Search assets", labels, index=None, accept_new_options=True,
                           placeholder="Pick one, or type any ticker…",
@@ -188,10 +200,11 @@ with st.sidebar:
 
     # Demo-only controls: other people's saved profiles must never appear in a real user's view.
     with st.expander("Demo tools"):
-        saved = list(profiler.list_profiles())
-        st.selectbox("Saved profiles", saved, index=None, key="saved_client",
-                     placeholder="No saved profiles yet" if not saved else "Choose one…")
-        st.button("Load profile", on_click=load_saved_client, disabled=not saved, width="stretch")
+        if SAVE_PROFILES:
+            saved = list(profiler.list_profiles())
+            st.selectbox("Saved profiles", saved, index=None, key="saved_client",
+                         placeholder="No saved profiles yet" if not saved else "Choose one…")
+            st.button("Load profile", on_click=load_saved_client, disabled=not saved, width="stretch")
         st.button("Load sample user", on_click=load_sample_client, width="stretch")
 
 tab_profiler, tab_steps, tab_portfolio, tab_adviser = st.tabs(
@@ -243,8 +256,9 @@ with tab_profiler:
         if result:
             st.session_state.profile = result
             name = st.session_state.get("client_name") or "Unnamed user"
-            profiler.save_profile(name, result, msgs)
-            st.toast("Saved your results")
+            if SAVE_PROFILES:
+                profiler.save_profile(name, result, msgs)
+                st.toast("Saved your results")
             st.rerun()
 
     p = st.session_state.profile
@@ -384,6 +398,9 @@ with tab_portfolio:
         prices=prices,
         weights=weights,
         asset_classes=assets.set_index("ticker")["asset_class"],
+        sectors=universe.set_index("ticker")["sector"].reindex(weights.index).fillna("Other")
+        if "sector" in universe else None,
+        themes=universe.set_index("ticker")["themes"] if "themes" in universe else None,
         benchmark_prices=prices[BENCHMARK],
         portfolio_value=portfolio_value,
     )
@@ -459,6 +476,20 @@ with tab_portfolio:
     exposure = pd.Series(metrics["exposure_by_class"], name="weight").rename_axis("asset_class").reset_index()
     right.plotly_chart(px.pie(exposure, names="asset_class", values="weight", title="Exposure by asset class"),
                        width="stretch")
+
+    if metrics.get("exposure_by_sector") or metrics.get("exposure_by_theme"):
+        left, right = st.columns(2)
+        if metrics.get("exposure_by_sector"):
+            sectors = pd.Series(metrics["exposure_by_sector"], name="weight").rename_axis("sector").reset_index()
+            left.plotly_chart(px.pie(sectors, names="sector", values="weight", title="Exposure by sector"),
+                              width="stretch")
+        if metrics.get("exposure_by_theme"):
+            themes_df = pd.Series(metrics["exposure_by_theme"], name="weight").rename_axis("theme").reset_index()
+            fig = px.bar(themes_df, x="weight", y="theme", orientation="h",
+                         title="% of portfolio exposed to each theme")
+            fig.update_layout(xaxis_tickformat=".0%", yaxis={"categoryorder": "total ascending"})
+            right.plotly_chart(fig, width="stretch")
+            right.caption("Themes overlap (e.g. Nvidia is both AI and Semiconductors), so these can add up to more than 100%.")
 
     with st.expander("Raw metrics (sent to the AI agent)"):
         st.json(metrics)
