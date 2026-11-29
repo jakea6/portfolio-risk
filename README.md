@@ -5,6 +5,8 @@
 python -m pip install -r requirements.txt   # needs Python 3.11+
 python -m streamlit run app.py
 ```
+Prices for the 100-asset universe come from `data/prices.csv`; refresh it with `python fetch_data.py`.
+Tickers typed in that aren't in the file are downloaded live from Yahoo Finance.
 
 ## Share a link (Streamlit Community Cloud)
 1. Sign in at https://share.streamlit.io with GitHub and click **Create app**.

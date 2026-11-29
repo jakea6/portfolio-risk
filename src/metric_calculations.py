@@ -85,11 +85,20 @@ def exposure_by_class(weights: pd.Series, asset_classes: pd.Series) -> pd.Series
     return weights.groupby(asset_classes.reindex(weights.index)).sum().sort_values(ascending=False)
 
 
+def exposure_by_theme(weights: pd.Series, themes: pd.Series) -> pd.Series:
+    """Share of the portfolio exposed to each theme. Themes overlap, so totals can exceed 100%."""
+    tags = themes.reindex(weights.index).fillna("").str.split(";").explode()
+    tags = tags[tags != ""]
+    return weights.reindex(tags.index).groupby(tags.values).sum().sort_values(ascending=False)
+
+
 def compute_metrics(
     prices: pd.DataFrame,
     weights: pd.Series,
     asset_classes: pd.Series,
     benchmark_prices: pd.Series | None = None,
+    sectors: pd.Series | None = None,
+    themes: pd.Series | None = None,
     portfolio_value: float | None = None,
     risk_free: float = 0.04,
     confidence: float = 0.95,
@@ -97,7 +106,7 @@ def compute_metrics(
     """
     prices: daily close prices, one column per ticker (DatetimeIndex).
     weights: portfolio weights indexed by ticker, summing to 1.
-    asset_classes: asset class indexed by ticker.
+    asset_classes / sectors / themes: indexed by ticker (themes are ';'-separated tags).
     benchmark_prices: daily close prices of the benchmark (e.g. SPY).
     Returns a JSON-friendly dict for the UI and the AI agent.
     """
@@ -125,6 +134,10 @@ def compute_metrics(
         "num_holdings": int(len(weights)),
         "exposure_by_class": exposure_by_class(weights, asset_classes).round(4).to_dict(),
     }
+    if sectors is not None:
+        metrics["exposure_by_sector"] = exposure_by_class(weights, sectors).round(4).to_dict()
+    if themes is not None:
+        metrics["exposure_by_theme"] = exposure_by_theme(weights, themes).round(4).to_dict()
     if portfolio_value is not None:
         metrics["value_at_risk"]["var_1d_amount"] = var * portfolio_value
         metrics["value_at_risk"]["cvar_1d_amount"] = cvar * portfolio_value
