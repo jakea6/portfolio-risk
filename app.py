@@ -26,7 +26,7 @@ label_to_ticker = dict(zip(labels, universe["ticker"]))
 if "holdings" not in st.session_state:
     st.session_state.holdings = {}
 
-st.title("Portfolio Risk Analyser")
+st.title("Test Tim")
 
 # ---- Sidebar: build the portfolio ----
 with st.sidebar:
