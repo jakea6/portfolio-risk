@@ -37,48 +37,52 @@ DONE, NEXT, LOOK = "Done", "Next step", "Worth a look"
 def build_checklist(a: dict) -> list[dict]:
     """a: salary, age, high_interest_debt (bool), emergency_months (float), employer_match_pct,
     my_pension_pct, isa_used, saving_for_home (bool), student_loan (plan name or "None").
+    Any of these can be missing (e.g. not asked in the chat); steps that depend on them are skipped.
     Returns ordered steps: {step, status, detail, source}."""
     steps = []
     salary = a.get("salary", 0) or 0
 
     # 1. Expensive debt first: it usually costs more than investments can be expected to earn.
-    steps.append({
-        "step": "Clear expensive debt (credit cards, overdrafts you pay interest on)",
-        "status": NEXT if a.get("high_interest_debt") else DONE,
-        "detail": "Interest on cards and overdrafts is often higher than investments are likely to earn."
-                  if a.get("high_interest_debt") else "No expensive debt to clear.",
-        "source": SOURCES["rule_of_thumb"],
-    })
+    if "high_interest_debt" in a:
+        steps.append({
+            "step": "Clear expensive debt (credit cards, overdrafts you pay interest on)",
+            "status": NEXT if a.get("high_interest_debt") else DONE,
+            "detail": "Interest on cards and overdrafts is often higher than investments are likely to earn."
+                      if a.get("high_interest_debt") else "No expensive debt to clear.",
+            "source": SOURCES["rule_of_thumb"],
+        })
 
     # 2. Employer pension match.
-    match, mine = a.get("employer_match_pct", 0) or 0, a.get("my_pension_pct", 0) or 0
-    if match:
-        short = mine < match
-        steps.append({
-            "step": "Get your full employer pension match",
-            "status": NEXT if short else DONE,
-            "detail": (f"Your employer matches up to {match:g}% and you pay {mine:g}%. Paying {match:g}% "
-                       "would get you the full match, which is extra pay you otherwise miss.")
-                      if short else f"You pay {mine:g}%, which gets the full {match:g}% match.",
-            "source": "Your employer's pension terms",
-        })
-    else:
-        steps.append({
-            "step": "Check whether your employer matches pension contributions",
-            "status": LOOK,
-            "detail": "Many employers add more if you pay more. Ask HR or check your benefits portal.",
-            "source": "Your employer's pension terms",
-        })
+    if "employer_match_pct" in a or "my_pension_pct" in a:
+        match, mine = a.get("employer_match_pct", 0) or 0, a.get("my_pension_pct", 0) or 0
+        if match:
+            short = mine < match
+            steps.append({
+                "step": "Get your full employer pension match",
+                "status": NEXT if short else DONE,
+                "detail": (f"Your employer matches up to {match:g}% and you pay {mine:g}%. Paying {match:g}% "
+                           "would get you the full match, which is extra pay you otherwise miss.")
+                          if short else f"You pay {mine:g}%, which gets the full {match:g}% match.",
+                "source": "Your employer's pension terms",
+            })
+        else:
+            steps.append({
+                "step": "Check whether your employer matches pension contributions",
+                "status": LOOK,
+                "detail": "Many employers add more if you pay more. Ask HR or check your benefits portal.",
+                "source": "Your employer's pension terms",
+            })
 
     # 3. Emergency fund.
-    months = a.get("emergency_months", 0) or 0
-    steps.append({
-        "step": "Keep 3 to 6 months of spending as easy-access savings",
-        "status": DONE if months >= 3 else NEXT,
-        "detail": f"You have about {months:g} months. This stops you having to sell investments "
-                  "at a bad time if something unexpected happens.",
-        "source": SOURCES["rule_of_thumb"],
-    })
+    if "emergency_months" in a:
+        months = a.get("emergency_months", 0) or 0
+        steps.append({
+            "step": "Keep 3 to 6 months of spending as easy-access savings",
+            "status": DONE if months >= 3 else NEXT,
+            "detail": f"You have about {months:g} months. This stops you having to sell investments "
+                      "at a bad time if something unexpected happens.",
+            "source": SOURCES["rule_of_thumb"],
+        })
 
     # 4. Personal allowance taper (£100,000 to £125,140).
     if salary > RULES["pa_taper_start"]:
@@ -106,15 +110,16 @@ def build_checklist(a: dict) -> list[dict]:
         })
 
     # 6. ISA allowance.
-    used = a.get("isa_used", 0) or 0
-    left = max(RULES["isa_allowance"] - used, 0)
-    steps.append({
-        "step": f"Use your ISA allowance ({TAX_YEAR})",
-        "status": DONE if left == 0 else LOOK,
-        "detail": (f"You've used £{used:,.0f} of £{RULES['isa_allowance']:,}, so £{left:,.0f} is left "
-                   "this tax year. Growth and income inside an ISA are tax-free."),
-        "source": SOURCES["isa"],
-    })
+    if "isa_used" in a:
+        used = a.get("isa_used", 0) or 0
+        left = max(RULES["isa_allowance"] - used, 0)
+        steps.append({
+            "step": f"Use your ISA allowance ({TAX_YEAR})",
+            "status": DONE if left == 0 else LOOK,
+            "detail": (f"You've used £{used:,.0f} of £{RULES['isa_allowance']:,}, so £{left:,.0f} is left "
+                       "this tax year. Growth and income inside an ISA are tax-free."),
+            "source": SOURCES["isa"],
+        })
 
     # 7. Student loan: what it costs you, and a caution before overpaying.
     plan = a.get("student_loan")
