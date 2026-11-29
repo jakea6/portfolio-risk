@@ -1,0 +1,18 @@
+ticker,name,asset_class
+SPY,SPDR S&P 500 ETF,US Equity
+QQQ,Invesco Nasdaq 100 ETF,US Equity
+IWM,iShares Russell 2000 ETF,US Equity
+VEA,Vanguard Developed Markets ETF,Intl Equity
+VWO,Vanguard Emerging Markets ETF,Intl Equity
+AAPL,Apple,Single Stock
+MSFT,Microsoft,Single Stock
+NVDA,Nvidia,Single Stock
+AMZN,Amazon,Single Stock
+JPM,JPMorgan Chase,Single Stock
+TLT,iShares 20+ Year Treasury ETF,Bonds
+IEF,iShares 7-10 Year Treasury ETF,Bonds
+LQD,iShares Investment Grade Corp Bond ETF,Bonds
+HYG,iShares High Yield Corp Bond ETF,Bonds
+GLD,SPDR Gold Trust,Commodities
+DBC,Invesco DB Commodity Index ETF,Commodities
+VNQ,Vanguard Real Estate ETF,Real Estate
