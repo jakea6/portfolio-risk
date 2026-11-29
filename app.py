@@ -28,16 +28,35 @@ def load_universe():
 PRICES_CACHE = Path("data/prices.csv")  # built by fetch_data.py, so the demo doesn't depend on Yahoo
 
 
-@st.cache_data(ttl=3600)
-def load_prices(tickers, period="5y"):
-    if PRICES_CACHE.exists():
-        cached = pd.read_csv(PRICES_CACHE, index_col=0, parse_dates=True)
-        if set(tickers) <= set(cached.columns):
-            return cached[list(tickers)].dropna(how="all")
+CACHE_MAX_AGE = pd.Timedelta(days=5)  # older than this, prefer live prices so values stay current
+
+
+def _download_prices(tickers, period):
     data = yf.download(list(tickers), period=period, auto_adjust=True, progress=False)["Close"]
     if isinstance(data, pd.Series):
         data = data.to_frame(tickers[0])
     return data.dropna(how="all")
+
+
+@st.cache_data(ttl=3600)
+def load_prices(tickers, period="5y"):
+    cached = None
+    if PRICES_CACHE.exists():
+        cached = pd.read_csv(PRICES_CACHE, index_col=0, parse_dates=True)
+        if set(tickers) <= set(cached.columns):
+            cached = cached[list(tickers)].dropna(how="all")
+            if pd.Timestamp.now() - cached.index.max() <= CACHE_MAX_AGE:
+                return cached
+        else:
+            cached = None
+    try:
+        live = _download_prices(tickers, period)
+    except Exception:
+        live = pd.DataFrame()
+    # Fall back to the (stale) snapshot if Yahoo is down or rate-limited during the demo.
+    if cached is not None and (live.empty or live.reindex(columns=list(tickers)).iloc[-1].isna().any()):
+        return cached
+    return live
 
 
 QUOTE_TYPE_CLASS = {"EQUITY": "Single Stock", "ETF": "Fund (not classified)",
