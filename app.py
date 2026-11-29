@@ -178,9 +178,10 @@ with st.sidebar:
     if profile:
         st.success(f"{st.session_state.get('client_name') or 'You'}: "
                    f"**{profile['risk_label']}** ({profile['risk_score']}/7)")
-        st.caption(f"Largest fall you're comfortable with: {profile['max_drawdown_pct']:.0f}% · "
-                   f"Horizon: {profile['horizon_years']}y · Need for cash: {profile['liquidity_need']}")
-        risk_tolerance, horizon = profile["risk_label"], profile["horizon_years"]
+        fall, years = profile.get("max_drawdown_pct"), profile.get("horizon_years")
+        st.caption(f"Largest fall you're comfortable with: {f'{fall:.0f}%' if fall is not None else '—'} · "
+                   f"Horizon: {f'{years}y' if years else '—'} · Need for cash: {profile['liquidity_need']}")
+        risk_tolerance, horizon = profile["risk_label"], years or 10
     else:
         st.caption("Do the 'About you' chat, or set these yourself:")
         risk_tolerance = st.select_slider("Risk tolerance", ["Low", "Medium", "High"], value="Medium")
@@ -199,7 +200,7 @@ tab_profiler, tab_steps, tab_portfolio, tab_adviser = st.tabs(
 
 # ---- Tab 1: About you (risk chat) ----
 with tab_profiler:
-    st.caption("A short chat (about 7 questions) about how you'd feel about ups and downs. "
+    st.caption("A short chat (about 8 questions) about how you'd feel about ups and downs. "
                "Only you see your answers unless you choose to share them with an adviser.")
     st.text_input("Your first name (optional)", key="client_name", placeholder="e.g. Alex")
 
@@ -214,6 +215,7 @@ with tab_profiler:
             docs.append(st.session_state.notes)
         st.session_state.docs_text = "\n\n".join(docs)
         st.session_state.profile = None
+        st.session_state.profile_nudges = 0
         msgs = [{"role": "user", "content": OPENING}]
         with st.spinner("Getting ready…"):
             reply = call_llm(profiler.chat, msgs, st.session_state.docs_text)
@@ -223,6 +225,8 @@ with tab_profiler:
 
     msgs = st.session_state.profile_msgs
     for m in msgs[1:]:
+        if m.get("hidden"):  # the app's own notes to the guide
+            continue
         with st.chat_message(m["role"]):
             st.markdown(m["content"].replace(profiler.READY_MARKER, "").strip())
 
@@ -239,22 +243,43 @@ with tab_profiler:
 
     if finished and st.session_state.profile is None:
         with st.spinner("Putting your results together…"):
-            result = call_llm(profiler.extract_profile, msgs, st.session_state.docs_text)
-        if result:
-            st.session_state.profile = result
-            name = st.session_state.get("client_name") or "Unnamed user"
-            profiler.save_profile(name, result, msgs)
-            st.toast("Saved your results")
-            st.rerun()
+            answers = call_llm(profiler.extract_answers, msgs, st.session_state.docs_text)
+        if answers:
+            missing = profiler.missing_items(answers)
+            if missing and st.session_state.get("profile_nudges", 0) < 2:
+                # Some core questions weren't covered: ask the guide to cover them before scoring.
+                st.session_state.profile_nudges = st.session_state.get("profile_nudges", 0) + 1
+                note = {"role": "user", "content": profiler.missing_note(missing), "hidden": True}
+                with st.spinner("Just a couple more questions…"):
+                    reply = call_llm(profiler.chat, msgs + [note], st.session_state.docs_text)
+                if reply:
+                    st.session_state.profile_msgs = msgs + [note, {"role": "assistant", "content": reply}]
+                    st.rerun()
+            else:
+                result = profiler.build_profile(answers)
+                st.session_state.profile = result
+                name = st.session_state.get("client_name") or "Unnamed user"
+                profiler.save_profile(name, result, msgs)
+                st.toast("Saved your results")
+                st.rerun()
 
     p = st.session_state.profile
     if p:
         st.subheader("How you feel about risk")
         st.caption("This describes you. It isn't a recommendation to buy or sell anything.")
         m1, m2, m3, m4 = st.columns(4)
-        m1.metric("Risk score", f"{p['risk_score']}/7", p["risk_label"], delta_color="off")
-        m2.metric("Largest fall you're OK with", f"{p['max_drawdown_pct']:.0f}%")
-        m3.metric("Horizon", f"{p['horizon_years']} years")
+        if p.get("incomplete"):
+            st.warning("A few questions weren't answered, so parts of this are missing: "
+                       + "; ".join(p["incomplete"]) + ". You can start the chat again to fill them in.")
+        will, cap = p.get("willingness_score"), p.get("capacity_score")
+        m1.metric("Risk score", f"{p['risk_score']}/7" if p.get("risk_score") else "—", p["risk_label"],
+                  delta_color="off",
+                  help=(f"How much ups and downs you're comfortable with: {will}/7. "
+                        f"How much your situation can absorb: {cap}/7. Your score is the lower of the two.")
+                  if will and cap else None)
+        m2.metric("Largest fall you're OK with",
+                  f"{p['max_drawdown_pct']:.0f}%" if p.get("max_drawdown_pct") is not None else "—")
+        m3.metric("Horizon", f"{p['horizon_years']} years" if p.get("horizon_years") else "—")
         m4.metric("Need for cash", p["liquidity_need"].title())
         m5, m6, m7, _ = st.columns(4)
         max_loss, max_pos = p.get("max_loss_amount"), p.get("max_single_position_pct")
